@@ -18,7 +18,8 @@ from ..money import D, ONE
 from ..timeutil import TF_MS, now_ms
 from .base import NAN, Adapter, TradePrint
 
-NATIVE = {"HYPE"}
+# Token id read from the live spotMeta response on 2026-12-23. A different id means a different token.
+NATIVE = {"HYPE": "0x0d01dc56dcaaca66ad901c959b4011ec"}
 
 
 class Hyperliquid(Adapter):
@@ -40,8 +41,8 @@ class Hyperliquid(Adapter):
         tok = {t["index"]: t for t in meta["tokens"]}
         marks = {c["coin"]: c.get("midPx") or c.get("markPx") for c in ctxs}
         out = {}
-        for n in NATIVE:
-            hits = [t for t in meta["tokens"] if t["name"] == n]
+        for n, tid in NATIVE.items():
+            hits = [t for t in meta["tokens"] if t["name"] == n and t.get("tokenId") == tid]
             if len(hits) != 1:
                 raise FeedError(f"hyperliquid: token {n} is ambiguous ({len(hits)} matches); refusing to map")
             pairs = [u for u in meta["universe"] if u["tokens"][0] == hits[0]["index"] and tok[u["tokens"][1]]["name"] == "USDC"]

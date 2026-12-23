@@ -54,17 +54,20 @@ def test_coinbase_candle_column_order():
     assert c[0, :6].tolist() == [900_000, 99, 109, 89, 104, 6] and np.isnan(c[0, 8])
 
 
+HL_ID = "0x0d01dc56dcaaca66ad901c959b4011ec"
+
+
 def _hl(tokens, uni):
     return Hyperliquid(client({"spotMetaAndAssetCtxs": [{"tokens": tokens, "universe": uni}, [{"coin": "@107", "midPx": "24.5"}]]}))
 
 
 def test_hype_maps_to_spot_and_never_to_a_perpetual_or_bridged_asset():
-    tok = [{"name": "USDC", "index": 0, "szDecimals": 8}, {"name": "HYPE", "index": 150, "szDecimals": 2, "tokenId": "0x1"}, {"name": "UBTC", "index": 197, "szDecimals": 5}]
+    tok = [{"name": "USDC", "index": 0, "szDecimals": 8}, {"name": "HYPE", "index": 150, "szDecimals": 2, "tokenId": HL_ID}, {"name": "UBTC", "index": 197, "szDecimals": 5}]
     uni = [{"name": "@107", "tokens": [150, 0], "index": 107}, {"name": "@142", "tokens": [197, 0], "index": 142}]
     i = _hl(tok, uni).instruments()
     assert list(i) == ["@107"] and i["@107"].asset == "HYPE" and i["@107"].tick == D("0.001") and "BTC" in Hyperliquid.unsupported
     with pytest.raises(FeedError, match="ambiguous"):
-        _hl(tok + [{"name": "HYPE", "index": 9, "szDecimals": 2}], uni).instruments()
+        _hl(tok + [{"name": "HYPE", "index": 9, "szDecimals": 2, "tokenId": HL_ID}], uni).instruments()
     with pytest.raises(FeedError, match="not a spot"):
         _hl(tok, [{"name": "HYPE", "tokens": [150, 0], "index": 107}]).instruments()
 
@@ -191,8 +194,12 @@ def test_official_calendars_parse_with_timezones():
     html = '<h4>2027 FOMC Meetings</h4><div class="fomc-meeting__month"><strong>January</strong></div><div class="fomc-meeting__date">26-27</div>' \
            '<div class="fomc-meeting__month"><strong>Apr/May</strong></div><div class="fomc-meeting__date">30-1*</div>'
     assert [e["event_time"] for e in feeds.parse_fomc(html)] == [utc_ms(2027, 1, 27, 19), utc_ms(2027, 5, 1, 18)]
-    ics = "BEGIN:VEVENT\r\nDTSTART;TZID=US-Eastern:20270113T083000\r\nSUMMARY:Consumer Price Index\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART;TZID=US-Eastern:20270702T083000\r\nSUMMARY:Employment Situation\r\nEND:VEVENT\r\n"
-    assert [(e["kind"], e["event_time"]) for e in feeds.parse_bls_ics(ics)] == [("CPI", utc_ms(2027, 1, 13, 13, 30)), ("PAYROLLS", utc_ms(2027, 7, 2, 12, 30))]
+    row = "<tr><td>December 2026</td> <td>Jan. 13, 2027</td> <td>08:30 AM</td></tr><tr><td>June 2027</td><td>Jul. 14, 2027</td><td>08:30 AM</td></tr>"
+    ev = feeds.parse_bls_schedule(row, "CPI")
+    assert [e["event_time"] for e in ev] == [utc_ms(2027, 1, 13, 13, 30), utc_ms(2027, 7, 14, 12, 30)]
+    feeds.require_upcoming(ev, "CPI", utc_ms(2026, 12, 23), 50)
+    with pytest.raises(FeedError, match="lists no CPI"):  # an exhausted calendar is a gap, not an all-clear
+        feeds.require_upcoming(ev, "CPI", utc_ms(2027, 8, 1), 50)
     with pytest.raises(FeedError):
         feeds.parse_fomc("<html>redesigned</html>")
 
@@ -224,7 +231,7 @@ def test_notifications_deliver_once_with_receipt(db):
 
 
 def test_notification_retries_are_bounded_visible_and_secret_free(db):
-    enqueue(db, "k", "X", "b", 0)
+    enqueue(db, "k", "X", "b", 1)
     t = _tg(lambda r: httpx.Response(500, json={"ok": False, "description": f"bad {r.url}"}))
     for i in range(10):
         flush(db, t, (i + 1) * DAY)
@@ -244,3 +251,21 @@ def test_local_preview_without_telegram(db):
     enqueue(db, "k", "X", "b", 0)
     flush(db, None, 1)
     assert db.val("SELECT state FROM outbox") == "LOCAL_PREVIEW"
+
+
+def test_single_asset_incident_does_not_freeze_the_venue(db, cfg):
+    i = lambda n, imp, c=(): {"id": n, "name": n, "impact": imp, "created_at": "2026-12-18T21:38:35.683Z", "components": [{"name": x} for x in c]}  # noqa: E731
+    f = lambda a: feeds.event_blocks(db, cfg, a, "kraken", now_ms(), None)  # noqa: E731
+    feeds.store_incidents(db, "status.kraken.com", "venue:kraken", [i("Gala Games (GALA) Funding Delays", "minor", ["Gala Games (GALA) - Ethereum"])], 1)
+    assert f("BTC") == [] and f("GALA")
+    feeds.store_incidents(db, "status.kraken.com", "venue:kraken", [i("Trading engine outage", "major")], 2)
+    assert f("BTC") == ["INCIDENT:venue:kraken"] and db.val("SELECT COUNT(*) FROM incidents WHERE resolved_at IS NOT NULL") == 1
+
+
+def test_kraken_legacy_codes_map_to_the_real_asset(db, cfg, monkeypatch):
+    from conftest import instrument
+    coin = {"id": "bitcoin", "symbol": "btc", "name": "Bitcoin", "market_cap_rank": 1, "market_cap": 1, "excluded": None}
+    monkeypatch.setattr(universe, "fetch", lambda *a: [coin])
+    monkeypatch.setattr(universe, "verified_listings", lambda *a: {"bitcoin": {"kraken": {"base": "XBT", "target": "USD", "usd_volume": 3e8}}})
+    universe.build(db, None, cfg, now_ms(), {"kraken": {"BTC": instrument()}})
+    assert "kraken" in db.val("SELECT listings FROM universe")

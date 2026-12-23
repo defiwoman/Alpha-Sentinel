@@ -187,7 +187,7 @@ class Engine:
         btc_ctx: dict[str, SymbolContext] = {}
         unscanned: dict[str, str] = {}
         regimes, found = Counter(), []
-        scanned = set()
+        scanned, seasoned, young = set(), set(), {}
         for asset in order:
             if self.clock() - self._last_monitor > 10_000:
                 self.monitor()
@@ -209,6 +209,11 @@ class Engine:
                     continue
                 btc = btc_ctx.get(venue) or next(iter(btc_ctx.values()), None)
                 scanned.add(asset)
+                U = self.cfg.raw["universe"]
+                if asset not in U["core"] and len(ctx["1d"].s) < U["min_history_days"]:
+                    young[asset] = max(young.get(asset, 0), len(ctx["1d"].s))
+                    continue  # research watchlist: too new to trade
+                seasoned.add(asset)
                 for k, v in regime(ctx, btc, bar_close).items():
                     if v is not True:
                         regimes[f"{'REGIME_FAIL' if v is False else 'INSUFFICIENT_HISTORY'}:{k}"] += 1
@@ -218,6 +223,9 @@ class Engine:
         for asset, vs in by_asset.items():  # assets with no venue able to serve them
             if asset not in scanned and not any(k.startswith(asset + "@") for k in unscanned):
                 unscanned[asset] = "no venue"
+        for asset, days in young.items():
+            if asset not in seasoned:
+                universe.set_watchlist(self.mkt, uni, asset, days, self.cfg.raw["universe"]["min_history_days"])
         missing = [a for a in self.cfg.raw["universe"]["core"] if a not in by_asset]
         for a in missing:
             unscanned[a] = "no verified spot listing on an enabled venue"
@@ -230,7 +238,7 @@ class Engine:
         for (vid, asset), opts in sorted(groups.items()):
             self._decide_group(vid, opts, sysb, fails, setups)
         cov = {"universe": uni, "unscanned": unscanned, "news_gaps": feeds.coverage_gaps(self.mkt, self.cfg, self.clock()), "systemic": sysb,
-               "regime": dict(regimes), "complete": not unscanned and not missing}
+               "regime": dict(regimes), "watchlist": young, "complete": not unscanned and not missing}
         for b, (db, vs, _) in self.books.items():
             db.x("INSERT OR IGNORE INTO scans(ts,bar_close,book,assets,scanned,unscanned,setups,gate_failures,coverage) VALUES(?,?,?,?,?,?,?,?,?)",
                  (self.clock(), bar_close, b, len(by_asset) + len(missing), len(scanned), len(by_asset) + len(missing) - len(scanned), setups[b], j(fails[b]), j(cov)))
@@ -339,18 +347,20 @@ class Engine:
         return "\n".join([*L, f"Recorded {pkt(self.clock())}. Simulated result. Not an instruction to trade."])
 
     # -- universe / side data ------------------------------------------------------------------------------------
-    def refresh_universe(self) -> None:
+    def refresh_universe(self, db: DB | None = None, http: PublicHttp | None = None) -> None:
+        db, http = db or self.mkt, http or self.http
         now = self.clock()
-        if self.mkt.one("SELECT 1 FROM universe WHERE day=? LIMIT 1", (from_ms(now).date().isoformat(),)):
+        if db.one("SELECT 1 FROM universe WHERE day=? LIMIT 1", (from_ms(now).date().isoformat(),)):
             return
         try:
-            c = universe.build(self.mkt, self.http, self.cfg, now, self.instruments)
-            self.mkt.feed_ok("universe", "market", 30 * HOUR, j(c), now)
+            c = universe.build(db, http, self.cfg, now, self.instruments)
+            db.feed_ok("universe", "market", 30 * HOUR, j(c), now)
         except Exception as e:
-            self.mkt.feed_fail("universe", "market", 30 * HOUR, f"{type(e).__name__}: {e}", now)
+            db.feed_fail("universe", "market", 30 * HOUR, f"{type(e).__name__}: {e}", now)
 
-    def side_data(self) -> None:
+    def side_data(self, db: DB | None = None, http: PublicHttp | None = None) -> None:
         """Core quotes (spread history) and public trades. Context fetchers never affect entries."""
+        db, http = db or self.mkt, http or self.http
         now = self.clock()
         for a in self.cfg.raw["universe"]["core"]:
             for v in self.ad:
@@ -361,20 +371,20 @@ class Engine:
                     q = self.quote(v, ins.symbol)
                     if q.problems(self.clock(), self.cfg.freshness[v]):
                         raise RuntimeError(",".join(q.problems(self.clock(), self.cfg.freshness[v])))
-                    store.save_quote(self.mkt, q)
-                    store.save_trades(self.mkt, v, ins.symbol, self.ad[v].trades(ins.symbol))
-                    self.mkt.feed_ok(f"ticks_{v}", "market", 20 * MIN, ins.symbol, self.clock())
+                    store.save_quote(db, q)
+                    store.save_trades(db, v, ins.symbol, self.ad[v].trades(ins.symbol))
+                    db.feed_ok(f"ticks_{v}", "market", 20 * MIN, ins.symbol, self.clock())
                 except Exception as e:
-                    self.mkt.feed_fail(f"ticks_{v}", "market", 20 * MIN, f"{ins.symbol}: {e}", self.clock())
-        for name, fn in (("context_derivatives", lambda: feeds.derivatives_context(self.mkt, self.http, now)), ("context_macro", lambda: feeds.macro_context(self.mkt, self.http, now))):
-            last = self.mkt.val("SELECT last_attempt FROM feeds WHERE feed=?", (name,))
+                    db.feed_fail(f"ticks_{v}", "market", 20 * MIN, f"{ins.symbol}: {e}", self.clock())
+        for name, fn in (("context_derivatives", lambda: feeds.derivatives_context(db, http, now)), ("context_macro", lambda: feeds.macro_context(db, http, now))):
+            last = db.val("SELECT last_attempt FROM feeds WHERE feed=?", (name,))
             if last and now - last < (6 * HOUR if name == "context_macro" else 15 * MIN):
                 continue
             try:
                 fn()
-                self.mkt.feed_ok(name, "context", 12 * HOUR, "", now)
+                db.feed_ok(name, "context", 12 * HOUR, "", now)
             except Exception as e:
-                self.mkt.feed_fail(name, "context", 12 * HOUR, f"{type(e).__name__}: {e}", now)
+                db.feed_fail(name, "context", 12 * HOUR, f"{type(e).__name__}: {e}", now)
 
     def start_ws(self) -> None:
         if self.use_ws and self.ws is None and "binance" in self.instruments and "binance" in self.ad:
@@ -388,6 +398,8 @@ class Engine:
         while self.ws and self.ws_events:
             st, d, ts = self.ws_events.pop(0)
             (self.mkt.feed_ok if st == "ok" else self.mkt.feed_fail)("ws_binance", "stream", 5 * MIN, d, ts=ts)
+        if self.ws and (live := [s for s in self.ws.books if self.ws.get(s, self.cfg.freshness["binance"])]):
+            self.mkt.feed_ok("ws_binance", "stream", 5 * MIN, f"{len(live)}/{len(self.ws.books)} books synchronised", self.clock())
 
     def apply_control(self) -> None:
         for r in self.primary.all("SELECT * FROM control WHERE applied_at IS NULL ORDER BY id"):

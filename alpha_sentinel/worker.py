@@ -6,8 +6,9 @@ import threading
 
 from . import reports
 from .config import Config
-from .db import WriterLock
+from .db import DB, WriterLock
 from .engine import Engine
+from .http_client import PublicHttp
 from .market import store
 from .news import feeds
 from .notify import Telegram, enqueue, flush
@@ -15,6 +16,38 @@ from .timeutil import DAY, HOUR, MIN, now_ms
 
 BAR = 15 * MIN
 SETTLE = 8_000  # wait for venues to publish the finished candle
+
+
+class Collector(threading.Thread):
+    """News, rankings and ticks on their own thread and connections, so a slow or hung
+    source can never delay protective exits."""
+
+    def __init__(self, cfg: Config, engine: Engine, stop: threading.Event, log):
+        super().__init__(daemon=True, name="collector")
+        self.cfg, self.e, self.stop, self.log = cfg, engine, stop, log
+        self.last: dict[str, int] = {}
+
+    def run(self) -> None:
+        self.mkt, self.prim, self.http = DB(self.cfg.db("market"), "market"), DB(self.cfg.db("primary"), "primary"), PublicHttp()
+        jobs = (("news", 10 * MIN, self.news), ("side", 5 * MIN, lambda: self.e.side_data(self.mkt, self.http)),
+                ("universe", HOUR, lambda: self.e.refresh_universe(self.mkt, self.http)))
+        while not self.stop.is_set():
+            for name, ms, fn in jobs:
+                now = now_ms()
+                if now - self.last.get(name, 0) < ms or (name != "news" and not self.e.instruments):
+                    continue
+                self.last[name] = now
+                try:
+                    fn()
+                except Exception as x:
+                    self.log(f"[{name}] {type(x).__name__}: {x}")
+                    self.mkt.x("INSERT INTO feed_events(feed,ts,status,detail) VALUES(?,?,?,?)", (f"job_{name}", now, "error", str(x)[:500]))
+            self.stop.wait(2)
+
+    def news(self) -> None:
+        for a in feeds.collect(self.mkt, self.http, self.cfg):
+            enqueue(self.prim, "news:" + a["url"], "NEWS", f"PAPER ONLY | CRITICAL NEWS | {a['confirmation']}\n{a['title']}\n{a['source']}: {a['url']}\n"
+                    f"Entries are blocked for: {'all assets' if a['assets'] == ['*'] else ', '.join(a['assets']) or 'no mapped asset'}. Exits continue.")
 
 
 class Worker:
@@ -53,9 +86,6 @@ class Worker:
         self.every("monitor", 5_000, e.monitor, now)
         self.every("ws", 10_000, lambda: (e.start_ws(), e.drain_ws()), now)
         self.every("mark", MIN, e.mark_all, now)
-        self.every("news", 10 * MIN, self.news, now)
-        self.every("universe", HOUR, e.refresh_universe, now)
-        self.every("side", 5 * MIN, e.side_data, now)
         bar = now // BAR * BAR
         if e.books and bar > self.last_bar and now >= bar + SETTLE:
             self.last_bar = bar
@@ -64,11 +94,6 @@ class Worker:
         self.every("reports", MIN, lambda: reports.run_due(e.mkt, e.primary, e.exp, self.cfg, out_dir=self.cfg.data_dir / "reports"), now)
         self.every("outbox", 15_000, lambda: flush(e.primary, self.tg), now)
         self.every("daily", DAY, lambda: (e.evaluate_rejected(), store.prune(e.mkt, now)), now)
-
-    def news(self) -> None:
-        for a in feeds.collect(self.e.mkt, self.e.http, self.cfg):
-            enqueue(self.e.primary, "news:" + a["url"], "NEWS", f"PAPER ONLY | CRITICAL NEWS | {a['confirmation']}\n{a['title']}\n{a['source']}: {a['url']}\n"
-                    f"Entries are blocked for: {'all assets' if a['assets'] == ['*'] else ', '.join(a['assets']) or 'no mapped asset'}. Exits continue.")
 
     def feed_alarms(self) -> None:
         """One alert when a feed goes late and one when it recovers."""
@@ -87,6 +112,7 @@ class Worker:
         for s in (signal.SIGINT, signal.SIGTERM):
             signal.signal(s, lambda *_: self.stop.set())
         self.log("paper worker started; no order submission exists in this software")
+        Collector(self.cfg, self.e, self.stop, self.log).start()
         while not self.stop.is_set():
             self.tick()
             self.stop.wait(1)

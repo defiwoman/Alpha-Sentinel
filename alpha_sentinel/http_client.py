@@ -43,7 +43,6 @@ RULES: tuple[Rule, ...] = (
       for h in ("api.binance.com", "data-api.binance.vision")),
     Rule(_G, "s3-ap-northeast-1.amazonaws.com", r"/data\.binance\.vision(/data/[\w./-]*)?", 0.0),
     Rule(_G, "data.binance.vision", r"/data/[\w./-]*", 0.0),
-    Rule(_G, "fapi.binance.com", r"/fapi/v1/(premiumIndex|openInterest|fundingRate)"),
     # Kraken
     Rule(_G, "api.kraken.com", r"/0/public/(Time|SystemStatus|AssetPairs|OHLC|Depth|Trades|Ticker)", 1.0),
     # Coinbase Exchange
@@ -51,10 +50,10 @@ RULES: tuple[Rule, ...] = (
     # Hyperliquid info (read queries only; see HL_TYPES)
     Rule("POST", "api.hyperliquid.xyz", r"/info", 0.3),
     # Rankings
-    Rule(_G, "api.coingecko.com", r"/api/v3/(ping|coins/markets|exchanges/[a-z0-9_-]+/tickers)", 6.0),
+    Rule(_G, "api.coingecko.com", r"/api/v3/(ping|coins/markets|exchanges/[a-z0-9_-]+/tickers)", 13.0),
     # Official calendars, regulators, central bank
     Rule(_G, "www.federalreserve.gov", r"/(feeds/[\w]+\.xml|monetarypolicy/fomccalendars\.htm)", 1.0),
-    Rule(_G, "www.bls.gov", r"/(schedule/news_release/[\w]+\.(ics|htm)|feed/[\w]+\.rss)", 1.0),
+    Rule(_G, "www.bls.gov", r"/schedule/news_release/\w+\.htm", 1.0),
     Rule(_G, "www.sec.gov", r"/news/pressreleases\.rss", 1.0),
     Rule(_G, "fred.stlouisfed.org", r"/graph/fredgraph\.csv", 1.0),
     # Status pages

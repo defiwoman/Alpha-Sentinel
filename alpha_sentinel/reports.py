@@ -89,6 +89,8 @@ def scan_lines(mkt: DB, db: DB, book: str, a: int, b: int, eligible: int) -> lis
     first = mkt.val("SELECT MIN(ts) FROM heartbeats WHERE component='worker'")
     exp = expected_scans(a, b, first)
     L = [f"Scans {s['scans']} of {exp} expected since the worker first ran; worker uptime {'unavailable' if up is None else f'{up:.1%}'}."]
+    if s["scans"] == 0 and exp == 0:
+        return ["The worker was not running yet in this window, so nothing was scanned."]
     if s["scans"] == 0:
         return L + ["No completed scans. This is scanner downtime, not an absence of opportunities."]
     L.append(f"Assets tracked {s['assets']}; fewest scanned in one pass {s['min_scanned']}; setups {s['setups']}.")

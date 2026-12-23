@@ -111,7 +111,7 @@ def ingest(db: DB, source: str, reliability: str, items: list[dict], now: int) -
         db.x("INSERT INTO news VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
              (nid, it["url"], source, it["title"], None, it["published_at"], now, j(c["assets"]), reliability, c["severity"], c["direction"], exp, conf, story, review))
         recent.append({"id": nid, "title": it["title"], "source": source, "story_key": story, "confirmation": conf, "severity": c["severity"]})
-        if c["severity"] == "high" and not old_story and not match:
+        if c["severity"] == "high" and not old_story and not match and (c["assets"] or reliability == "press"):
             alerts.append({"title": it["title"], "url": it["url"], "source": source, "assets": c["assets"], "confirmation": conf})
     return alerts
 
@@ -144,22 +144,21 @@ def parse_fomc(html: str) -> list[dict]:
     return out
 
 
-def parse_bls_ics(text: str) -> list[dict]:
+def parse_bls_schedule(html: str, kind: str) -> list[dict]:
+    """Release tables on the per-release schedule pages. BLS times are Eastern."""
     out = []
-    text = re.sub(r"\r?\n[ \t]", "", text)
-    for ev in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", text, re.S):
-        s = re.search(r"SUMMARY[^:]*:(.*)", ev)
-        t = re.search(r"DTSTART([^:]*):(\d{8})T(\d{4})\d\d(Z?)", ev)
-        if not s or not t:
-            continue
-        name = s.group(1).strip()
-        kind = "CPI" if name.startswith("Consumer Price Index") else "PAYROLLS" if re.fullmatch(r"(The )?Employment Situation.*", name) and "Veteran" not in name else None
-        if kind:
-            d = datetime.strptime(t.group(2) + t.group(3), "%Y%m%d%H%M").replace(tzinfo=UTC if t.group(4) else NEW_YORK)
-            out.append({"kind": kind, "title": name, "event_time": to_ms(d)})
+    for ref, mon, d, y, hm, ap in re.findall(r"<td>([^<]*)</td>\s*<td>\s*([A-Za-z]{3})[a-z]*\.? (\d{1,2}), (20\d\d)\s*</td>\s*<td>\s*(\d\d:\d\d) ([AP]M)", html):
+        t = datetime.strptime(f"{y}-{MONTHS[mon.lower()]}-{d} {hm} {ap}", "%Y-%m-%d %I:%M %p").replace(tzinfo=NEW_YORK)
+        out.append({"kind": kind, "title": f"{kind} for {ref.strip()}", "event_time": to_ms(t)})
     if not out:
-        raise FeedError("BLS calendar contained no CPI or payroll events")
+        raise FeedError(f"BLS {kind} schedule layout not recognised")
     return out
+
+
+def require_upcoming(events: list[dict], kind: str, now: int, days: int) -> None:
+    """A calendar that has run out of dates looks healthy but is not coverage."""
+    if not any(e["kind"] == kind and now < e["event_time"] <= now + days * DAY for e in events):
+        raise FeedError(f"official schedule lists no {kind} within {days} days")
 
 
 def store_calendar(db: DB, events: list[dict], source: str, url: str, reliability: str, now: int) -> None:
@@ -209,12 +208,27 @@ def collect(db: DB, http: PublicHttp, cfg, now: int | None = None) -> list[dict]
     def due(feed):
         t = db.val("SELECT last_success FROM feeds WHERE feed=?", (feed,))
         return t is None or now - t > 12 * HOUR
-    if due("fed_calendar"):
+    def fomc():
         u = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
-        run("fed_calendar", "calendar", cal_budget, lambda: store_calendar(db, parse_fomc(http.get(u).text), "federalreserve", u, "official", now))
+        ev = parse_fomc(http.get(u).text)
+        store_calendar(db, ev, "federalreserve", u, "official", now)
+        require_upcoming(ev, "FOMC", now, 100)
+        return f"{sum(e['event_time'] > now for e in ev)} upcoming"
+
+    def bls():
+        ev = []
+        for kind, page in (("CPI", "cpi"), ("PAYROLLS", "empsit")):
+            u = f"https://www.bls.gov/schedule/news_release/{page}.htm"
+            x = parse_bls_schedule(http.get(u).text, kind)
+            store_calendar(db, x, "bls", u, "official", now)
+            ev += x
+        for kind in ("CPI", "PAYROLLS"):
+            require_upcoming(ev, kind, now, 50)
+        return f"{sum(e['event_time'] > now for e in ev)} upcoming"
+    if due("fed_calendar"):
+        run("fed_calendar", "calendar", cal_budget, fomc)
     if due("bls_calendar"):
-        v = "https://www.bls.gov/schedule/news_release/bls.ics"
-        run("bls_calendar", "calendar", cal_budget, lambda: store_calendar(db, parse_bls_ics(http.get(v).text), "bls", v, "official", now))
+        run("bls_calendar", "calendar", cal_budget, bls)
     for name, (url, rel) in RSS.items():
         def go(name=name, url=url, rel=rel):
             items = parse_feed(http.get(url).content)
@@ -242,8 +256,12 @@ def store_incidents(db: DB, host: str, scope: str, incidents: list[dict], now: i
         for i in incidents:
             iid = f"{host}:{i['id']}"
             open_ids.add(iid)
-            db.x("INSERT INTO incidents VALUES(?,?,?,?,?,?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET severity=excluded.severity, resolved_at=NULL",
-                 (iid, scope, str(i.get("name"))[:300], host, i.get("shortlink"), to_ms(datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))), now, i.get("impact", "unknown")))
+            # "Gala Games (GALA) Funding Delays" concerns one asset, not the venue.
+            text = " ".join([str(i.get("name")), *(c.get("name", "") for c in i.get("components", []))])
+            tickers = sorted(set(re.findall(r"\(([A-Z0-9]{2,10})\)", text)))
+            where = f"{scope}:{','.join(tickers)}" if tickers and scope.startswith("venue:") and i.get("impact") in ("none", "minor") else scope
+            db.x("INSERT INTO incidents VALUES(?,?,?,?,?,?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET severity=excluded.severity, scope=excluded.scope, resolved_at=NULL",
+                 (iid, where, str(i.get("name"))[:300], host, i.get("shortlink"), to_ms(datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))), now, i.get("impact", "unknown")))
         for r in db.all("SELECT id FROM incidents WHERE source=? AND resolved_at IS NULL", (host,)):
             if r["id"] not in open_ids:
                 db.x("UPDATE incidents SET resolved_at=? WHERE id=?", (now, r["id"]))
@@ -291,7 +309,8 @@ def event_blocks(db: DB, cfg, asset: str, venue: str, now: int, normalized: bool
         elif normalized is not True:
             out.append(f"POST_EVENT_NOT_NORMALIZED:{e['kind']}")
     for i in db.all("SELECT scope, severity FROM incidents WHERE resolved_at IS NULL"):
-        if i["scope"] in (f"venue:{venue}", f"asset:{asset}", "systemic") and i["severity"] not in ("none", "maintenance"):
+        narrow = i["scope"].startswith(f"venue:{venue}:") and asset in i["scope"].rsplit(":", 1)[1].split(",")
+        if (narrow or i["scope"] in (f"venue:{venue}", f"asset:{asset}", "systemic")) and i["severity"] not in ("none", "maintenance"):
             out.append(f"INCIDENT:{i['scope']}")
     for n in db.all("SELECT assets, confirmation, review FROM news WHERE severity='high' AND direction='negative' AND expires_at>? AND review NOT LIKE 'CLEARED%'", (now,)):
         x = json.loads(n["assets"])

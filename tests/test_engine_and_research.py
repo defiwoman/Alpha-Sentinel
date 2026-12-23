@@ -228,3 +228,30 @@ def test_dashboard_is_read_only_and_host_checked(demo_dir, monkeypatch):
     monkeypatch.setenv("ALPHA_DASHBOARD_PASSWORD", "pw")
     p = TestClient(create_app(c, fixture=True))
     assert p.get("/api/overview").status_code == 401 and p.get("/api/overview", auth=("x", "pw")).status_code == 200
+
+
+def test_young_asset_is_watched_but_never_traded(tmp_path, cfg):
+    e, _, clock, db, c = _engine(tmp_path, cfg, SIGNAL + 10_000)
+    e.open_books()
+    asset = next(iter(e.instruments["fixture"]))
+    sym = e.instruments["fixture"][asset].symbol
+    db.x("INSERT INTO universe VALUES('2024-05-13','x',?,'X',1,'test',1,1,'candidate','[]',?,?)", (asset, json.dumps({"fixture": sym}), clock()))
+    raw = c.raw | {"universe": c.raw["universe"] | {"core": [], "min_history_days": 100_000}}
+    object.__setattr__(e.cfg, "raw", raw)
+    r = e.scan(SIGNAL)
+    assert r["scanned"] == 1 and r["setups"] == 0 and db.val("SELECT COUNT(*) FROM decisions") == 0
+    assert db.val("SELECT status FROM universe") == "watchlist"
+
+
+def test_stream_health_needs_a_synchronised_book(tmp_path, cfg):
+    from types import SimpleNamespace
+    e, _, _, db, _ = _engine(tmp_path, cfg)
+    object.__setattr__(e.cfg, "freshness", dict(e.cfg.freshness) | {"binance": 2000})
+    live = {"A"}
+    e.ws, e.ws_events = SimpleNamespace(books={"A": 1, "B": 1}, get=lambda s, b: s in live), [("error", "lost", e.clock())]
+    e.drain_ws()
+    assert db.val("SELECT detail FROM feeds WHERE feed='ws_binance'") == "1/2 books synchronised"
+    live.clear()
+    e.ws_events.append(("error", "lost again", e.clock()))
+    e.drain_ws()
+    assert db.val("SELECT last_error FROM feeds WHERE feed='ws_binance'") == "lost again"

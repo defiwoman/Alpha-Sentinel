@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 from ..db import DB, j
 from ..http_client import FeedError, PublicHttp
@@ -10,17 +11,29 @@ from ..timeutil import from_ms
 
 CG = "https://api.coingecko.com/api/v3"
 CG_EXCHANGE = {"binance": "binance", "kraken": "kraken", "coinbase": "gdax"}
+LEGACY_CODE = {("kraken", "XBT"): "BTC", ("kraken", "XDG"): "DOGE"}  # Kraken's old codes, as the ranking source reports them
 LEVERAGED = re.compile(r"(\d[LS]|UP|DOWN|BULL|BEAR)$")
 DUPLICATE = {"wrapped-bitcoin", "weth", "coinbase-wrapped-btc", "staked-ether", "wrapped-steth", "wrapped-eeth", "bridged-usdc", "binance-staked-sol",
              "jito-staked-sol", "wrapped-beacon-eth", "rocket-pool-eth", "lombard-staked-btc", "binance-bitcoin", "tbtc", "kelp-dao-restaked-eth"}
 
 
+def _cg(http: PublicHttp, url: str, params: dict):
+    """The keyless tier allows only a few calls a minute. Wait out rate limits; this runs off the main loop."""
+    for attempt in range(6):
+        try:
+            return http.get_json(url, params)
+        except FeedError as e:
+            if attempt == 5 or not ("429" in str(e) or "backing off" in str(e)):
+                raise
+            time.sleep(65)
+
+
 def fetch(http: PublicHttp, top_n: int) -> list[dict]:
     p = {"vs_currency": "usd", "order": "market_cap_desc", "per_page": 250, "page": 1}
-    coins = http.get_json(f"{CG}/coins/markets", p)
+    coins = _cg(http, f"{CG}/coins/markets", p)
     tags = {}
     for cat in ("stablecoins", "wrapped-tokens", "liquid-staking-tokens"):
-        for c in http.get_json(f"{CG}/coins/markets", p | {"category": cat}):
+        for c in _cg(http, f"{CG}/coins/markets", p | {"category": cat}):
             tags.setdefault(c["id"], cat)
     keep = [c | {"excluded": tags.get(c["id"]) or ("duplicate representation" if c["id"] in DUPLICATE else None)
                  or ("leveraged product" if LEVERAGED.search(c["symbol"].upper()) and len(c["symbol"]) > 4 else None)} for c in coins]
@@ -36,7 +49,7 @@ def verified_listings(http: PublicHttp, ids: list[str], quotes: dict[str, str]) 
         for i in range(0, len(ids), 50):
             page = 1
             while True:
-                r = http.get_json(f"{CG}/exchanges/{ex}/tickers", {"coin_ids": ",".join(ids[i:i + 50]), "page": page})["tickers"]
+                r = _cg(http, f"{CG}/exchanges/{ex}/tickers", {"coin_ids": ",".join(ids[i:i + 50]), "page": page})["tickers"]
                 for t in r:
                     if t["target"] == quotes[venue] and not t.get("is_stale") and not t.get("is_anomaly"):
                         out.setdefault(t["coin_id"], {})[venue] = {"base": t["base"], "target": t["target"], "usd_volume": (t.get("converted_volume") or {}).get("usd")}
@@ -61,8 +74,9 @@ def build(db: DB, http: PublicHttp, cfg, now: int, instruments: dict[str, dict])
         reasons, listings = ([c["excluded"]] if c["excluded"] else []), {}
         if not c["excluded"]:
             for venue, t in lst.get(c["id"], {}).items():
-                ins = instruments.get(venue, {}).get(t["base"])
+                ins = instruments.get(venue, {}).get(LEGACY_CODE.get((venue, t["base"]), t["base"]))
                 if ins is None:
+                    reasons.append(f"{venue} lists {t['base']} but no matching instrument was found")
                     continue
                 if ins.status != "TRADING":
                     reasons.append(f"{venue} {ins.status}")
@@ -83,10 +97,9 @@ def build(db: DB, http: PublicHttp, cfg, now: int, instruments: dict[str, dict])
     return counts
 
 
-def set_history_status(db: DB, day: str, asset_id: str, days: int, minimum: int) -> None:
+def set_watchlist(db: DB, day: str, symbol: str, days: int, minimum: int) -> None:
     """New listings stay on the research watchlist until they have enough history."""
-    if days < minimum:
-        db.x("UPDATE universe SET status='watchlist', eligible=0, reasons=? WHERE day=? AND asset_id=?", (j([f"{days} days of history < {minimum}"]), day, asset_id))
+    db.x("UPDATE universe SET status='watchlist', reasons=? WHERE day=? AND symbol=? AND eligible=1", (j([f"{days} days of history, {minimum} needed"]), day, symbol))
 
 
 def current(db: DB, core: list[str], instruments: dict[str, dict]) -> tuple[list[tuple[str, str, str]], str]:
