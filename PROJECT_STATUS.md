@@ -29,15 +29,16 @@ Last updated 2026-12-23. The specification is [docs/SPEC.md](docs/SPEC.md).
 | Dashboard, desktop and phone | Live | No console errors or overflow |
 | `setup.sh` in a clean folder | Linux | Works |
 | Docker image, worker and dashboard containers with the compose hardening flags | Live | Work; 401 without password, clean stop. Built with a temporary proxy certificate layer needed only in the cloud sandbox. |
+| `docker compose up` with a prebuilt image and no network | Local | Both services run; no accounts open, feeds shown as failed |
+| Backup and restore of live records to a new folder | Live | All five databases pass; balances match |
 | Five-year study of 40 versions | Historical | None qualified; [report](docs/RESEARCH.md) |
 
 ## Not verified
 
-- `docker compose up` itself, the systemd unit, and `setup.ps1` on Windows.
+- `docker compose up --build` on an ordinary network, the systemd unit running, and `setup.ps1` on Windows.
 - Telegram delivery. It needs your bot token, and its host was blocked in the build environment.
 - A live paper fill. None has occurred yet.
 - Reports at their scheduled times, and any run longer than a few minutes.
-- Restore on live data (tested on fixtures only).
 
 ## Checklist against the specification
 
