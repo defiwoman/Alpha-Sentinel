@@ -20,7 +20,7 @@ Last updated 2026-12-23. The specification is [docs/SPEC.md](docs/SPEC.md).
 
 | Check | Evidence type | Result |
 |---|---|---|
-| Test suite | Fixtures | 126 tests pass |
+| Test suite | Fixtures | 128 tests pass |
 | Offline demo with one time exit and one target exit | Fixtures | Works |
 | Four venues, calendars, news and status feeds | Live | All read successfully |
 | Universe build | Live | 14 candidates, 38 excluded, 86 ineligible, mostly low turnover |
@@ -47,7 +47,7 @@ Last updated 2026-12-23. The specification is [docs/SPEC.md](docs/SPEC.md).
 | 1 Boundaries | Done, enforced by tests |
 | 2 Vertical slice | Done |
 | 3 Market coverage | Done. HYPE spot mapping verified. 5m data can settle ambiguous bars in the simulator, but the study did not use it. |
-| 4 Research | All eight families have at least one tested hypothesis. Shadow books run forward. **Gap:** the weekly trade review is a statistics report; it does not write per-trade commentary. |
+| 4 Research | All eight families have at least one tested hypothesis. Shadow books run forward. The weekly report lists every closed trade with excursions, slippage and event exposure, plus expiries and rejections. Proposing changes from it is a human or later-session task. |
 | 5 Baseline and A1 | Done |
 | 6 News | Done for the sources listed. **Gap:** unlocks, governance, most project announcements, liquidations and on-chain flows. See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). |
 | 7 Risk and broker | Done. Includes the 5,500 to 4,950 halt test. |

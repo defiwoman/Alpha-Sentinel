@@ -255,3 +255,27 @@ def test_stream_health_needs_a_synchronised_book(tmp_path, cfg):
     e.ws_events.append(("error", "lost again", e.clock()))
     e.drain_ws()
     assert db.val("SELECT last_error FROM feeds WHERE feed='ws_binance'") == "lost again"
+
+
+def test_weekly_review_lists_losers_and_rejections(demo_dir, cfg):
+    db = DB(demo_dir / "fixture.db", "fixture")
+    end = demo.T0 + 2 * 24 * HOUR
+    L = reports.review_lines(db, db, db, 0, end, fixture_config(cfg, demo_dir))
+    n = db.val("SELECT COUNT(*) FROM positions WHERE state='CLOSED' AND account_id LIKE '%:2500'")
+    rows = [x for x in L if ", exit " in x]
+    assert n > 0 and len(rows) == n and any(x.startswith("  primary ") for x in rows)
+    assert [float(x.split(": ")[1].split("R")[0]) for x in rows] == sorted(float(x.split(": ")[1].split("R")[0]) for x in rows)
+    body, _ = reports.build("weekly", db, db, db, fixture_config(cfg, demo_dir), 0, end, end, fixture=True)
+    assert "Trade review" in body and body.startswith("FIXTURE DATA")
+    db.close()
+
+
+def test_weekly_review_counts_real_expiries(tmp_path, cfg):
+    e, ad, clock, db, c = _engine(tmp_path, cfg, SIGNAL + 10_000)
+    e.open_books()
+    e.scan(SIGNAL)
+    clock.t += HOUR
+    ad.down = True
+    e.monitor()
+    assert db.val("SELECT COUNT(*) FROM order_events WHERE event='ENTRY_EXPIRED'") >= 3
+    assert any(x.startswith("  Expired entries: base 1") for x in reports.review_lines(db, db, db, SIGNAL, clock.t + 1, c))

@@ -122,6 +122,30 @@ def experimental_lines(exp: DB, a: int, b: int, cfg) -> list[str]:
     return L
 
 
+def review_lines(mkt: DB, prim: DB, exp: DB, a: int, b: int, cfg, limit: int = 40) -> list[str]:
+    """Every closed trade, expired entry and rejection reason in the window, winners and losers alike."""
+    L, trades, expired, rejects = [], [], Counter(), Counter()
+    for db in dict.fromkeys((prim, exp)):
+        for r in db.all("SELECT account_id, book FROM accounts WHERE size=?", (str(cfg.reference),)):
+            trades += [t | {"book": r["book"]} for t in closed(db, r["account_id"], a, b)]
+            expired[r["book"]] += db.val("SELECT COUNT(*) FROM order_events e JOIN orders o USING(order_id) WHERE o.account_id=? AND e.event='ENTRY_EXPIRED' AND e.ts>=? AND e.ts<?", (r["account_id"], a, b))
+            for d in db.all("SELECT reasons FROM decisions WHERE account_id=? AND outcome<>'OPEN_ORDER' AND ts>=? AND ts<?", (r["account_id"], a, b)):
+                rejects.update(x.split(":")[0] for x in json.loads(d["reasons"]))
+    trades.sort(key=lambda t: t["r"])
+    shown = trades if len(trades) <= limit else trades[:limit // 2] + trades[-(limit // 2):]
+    for t in shown:
+        unit, entry = float(t["loss_per_unit"]), float(t["entry"])
+        ev = mkt.val("SELECT COUNT(*) FROM calendar WHERE cancelled_at IS NULL AND event_time BETWEEN ? AND ?", (t["opened_at"], t["closed_at"]))
+        L.append(f"  {t['book']} {t['asset']} {t['version_id']}: {t['r']:+.2f}R, exit {t['exit_reason']}, best {(float(t['mfe']) - entry) / unit:+.2f}R, worst {(float(t['mae']) - entry) / unit:+.2f}R, "
+                 f"held {(t['closed_at'] - t['opened_at']) / HOUR:.1f}h, slippage USD {float(t['slip_usd']):.2f}, scheduled events while open {ev}")
+    if len(shown) < len(trades):
+        L.append(f"  Showing the {len(shown) // 2} worst and best of {len(trades)}. The CSV export has all of them.")
+    L = L or ["  No trades closed."]
+    n = +expired
+    L.append("  Expired entries: " + (", ".join(f"{k} {v}" for k, v in n.items()) or "none"))
+    return L + ["  Rejections by reason: " + (", ".join(f"{k} {v}" for k, v in rejects.most_common(12)) or "none")]
+
+
 def context_lines(mkt: DB, now: int) -> list[str]:
     from .strategies.base import SymbolContext, regime
     from .market.store import load
@@ -168,6 +192,7 @@ def build(kind: str, mkt: DB, prim: DB, exp: DB, cfg, a: int, b: int, now: int, 
     L += ["", "High-severity news", *([f"[{n['confirmation']}] {n['title']} {n['url']}" for n in news] or ["None stored. " + ("" if mkt.val("SELECT COUNT(*) FROM feeds WHERE kind='news' AND last_success IS NOT NULL") else "No news feed has succeeded yet, so this is not evidence of a quiet market.")])]
     L += ["", *experimental_lines(exp, a, b, cfg)]
     if kind == "weekly":
+        L += ["", f"Trade review, USD {cfg.reference} accounts, worst first (R before exit costs for best and worst)", *review_lines(mkt, prim, exp, a, b, cfg)]
         L += ["", "Rejected setups, hypothetical outcomes (kept apart from results)"]
         for r in exp.all("SELECT s.version_id v, COUNT(*) n, SUM(h.outcome='TRADE') t, AVG(h.r) r FROM hypothetical h JOIN signals s USING(signal_id) GROUP BY v ORDER BY v"):
             L.append(f"  {r['v']}: {r['n']} evaluated, {r['t']} would have filled, mean {'unavailable' if r['r'] is None else format(r['r'], '+.2f') + 'R'}")
