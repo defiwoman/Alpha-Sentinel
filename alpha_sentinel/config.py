@@ -74,6 +74,12 @@ def load(path: Path | None = None, data_dir: Path | None = None) -> Config:
         raise ValueError("A1 minimums cannot be lowered")
     typed = {k: (D(v) if isinstance(v, str) else v) for k, v in r.items()}
     a = raw["accounts"]
+    venues = tuple(a["execution_venues"])
+    only = {v.strip() for v in os.environ.get("ALPHA_EXECUTION_VENUES", "").split(",") if v.strip()}
+    if only:  # the owner may leave out a venue that this server cannot reach; never add one
+        if not only <= set(venues) or len(only) < 2:
+            raise ValueError(f"ALPHA_EXECUTION_VENUES must name at least two of {', '.join(venues)}")
+        venues = tuple(v for v in venues if v in only)
     dd = data_dir or Path(os.environ.get("ALPHA_DATA_DIR", ROOT / "data"))
-    return Config(raw["version"], Path(dd), tuple(map(D, a["sizes_usd"])), D(a["reference_usd"]), tuple(a["execution_venues"]),
+    return Config(raw["version"], Path(dd), tuple(map(D, a["sizes_usd"])), D(a["reference_usd"]), venues,
                   Risk(**typed), {k: D(v) for k, v in raw["fees"].items()}, dict(raw["freshness_ms"]), raw)

@@ -3,7 +3,7 @@ Alpha Sentinel | Overnight summary
 PAPER ONLY. Simulated research record. Not advice and not an instruction to trade.
 Window 2024-05-13 23:00 PKT to 2024-05-14 09:00 PKT
 
-Primary accounts
+VALIDATED PAPER TRADING (primary A1 accounts)
 USD 1000: equity 1000.34 (change -0.69), cash 1000.34, drawdown 0.07%, open 0, closed 1, net +0.34, fees 0.30
 USD 2500: equity 2500.85 (change -1.74), cash 2500.85, drawdown 0.07%, open 0, closed 1, net +0.85, fees 0.75
 USD 5000: equity 5001.70 (change -3.47), cash 5001.70, drawdown 0.07%, open 0, closed 1, net +1.70, fees 1.50
@@ -14,7 +14,10 @@ Assets tracked 1; fewest scanned in one pass 1; setups 2.
 Gate failures (reference account): BELOW_MIN_SIZE 1, DUPLICATE_ASSET 1, PRICE_ABOVE_MAX_ENTRY 1, SCORE_BELOW_90 1
 Main reason for staying in cash: every setup failed at least one hard gate; most common: BELOW_MIN_SIZE.
 Data coverage: complete.
-Feeds failing or late: quotes_fixture (last ok 2024-05-14 02:31 PKT); venue_fixture (last ok 2024-05-13 14:00 PKT)
+Feeds failing or late: venue_fixture (last ok 2024-05-13 14:00 PKT)
+
+Derivatives and flows (context only, never a trade trigger)
+No reading in the last six hours.
 
 Market context
 BTC: 35553.9 on fixture at 2024-05-14 09:00 PKT, +2.8% over 24h; daily_above_ema200=yes, h4_ema20_above_ema50=yes, btc_above_ema200=yes
@@ -32,16 +35,25 @@ Recent experimental setups
 High-severity news
 None stored. 
 
-Experimental shadow books, USD 2500 account (price-only, not validated, never counted toward review):
-  base: window 1 closed +0.38R; all 1 closed +0.38R, win rate 100%, open 0
-  elliott: window 0 closed; all 0 closed, win rate unavailable, open 0
-  fib: window 0 closed; all 0 closed, win rate unavailable, open 0
-  flow: window 0 closed; all 0 closed, win rate unavailable, open 0
-  ict: window 0 closed; all 0 closed, win rate unavailable, open 0
-  q-relstr: window 0 closed; all 0 closed, win rate unavailable, open 0
-  q-revert: window 0 closed; all 0 closed, win rate unavailable, open 0
-  q-trend: window 0 closed; all 0 closed, win rate unavailable, open 0
-  q-volbreak: window 0 closed; all 0 closed, win rate unavailable, open 0
-  smc: window 0 closed; all 0 closed, win rate unavailable, open 0
-  vsa: window 0 closed; all 0 closed, win rate unavailable, open 0
-  wyckoff: window 0 closed; all 0 closed, win rate unavailable, open 0
+EXPERIMENTAL PAPER TRADING, USD 2500 account per methodology (forward, price-only, not validated, never counted toward review):
+  Baseline breakout (reference): window 1 closed +0.38R; all 1 closed +0.38R, win rate 100%, open 0
+  4 Elliott Wave: window 0 closed; all 0 closed, win rate unavailable, open 0
+  6 Fibonacci: window 0 closed; all 0 closed, win rate unavailable, open 0
+  7 Order flow: window 0 closed; all 0 closed, win rate unavailable, open 0
+  1 ICT: window 0 closed; all 0 closed, win rate unavailable, open 0
+  8 Quant: relative strength: window 0 closed; all 0 closed, win rate unavailable, open 0
+  8 Quant: mean reversion: window 0 closed; all 0 closed, win rate unavailable, open 0
+  8 Quant: trend: window 0 closed; all 0 closed, win rate unavailable, open 0
+  8 Quant: volatility breakout: window 0 closed; all 0 closed, win rate unavailable, open 0
+  2 Smart Money Concepts: window 0 closed; all 0 closed, win rate unavailable, open 0
+  5 Volume Spread Analysis: window 0 closed; all 0 closed, win rate unavailable, open 0
+  3 Wyckoff: window 0 closed; all 0 closed, win rate unavailable, open 0
+
+Market intelligence coverage
+  Token unlocks: no source. NOT COVERED by a dedicated source. No free, verifiable unlock calendar was found; the known ones are paid. Only press headlines that mention an unlock are caught.
+  Governance decisions: 0 of 4 sources working (not working: gov_aave, gov_uniswap, gov_arbitrum, gov_solana). Forum discussion for the listed projects only. Binding on-chain votes are not read.
+  Project announcements: 0 of 11 sources working (not working: ethereum_blog, bitcoincore, status_solana, status_hyperliquid, rel_bitcoin, rel_geth, rel_agave, rel_xrpl, rel_bnb, rel_avax, rel_cardano). Software releases and status pages of major chains. Most top-100 projects have no source here.
+  Liquidations: 0 of 1 sources working (not working: liquidations_okx). OKX only. This is a sample, not the whole market.
+  On-chain flows: 0 of 2 sources working (not working: stablecoin_supply, chain_tvl). Stablecoin supply and locked value per chain, as rough proxies. Exchange inflows and outflows are NOT COVERED; every known source is paid.
+  Security incidents: 3 of 5 sources working (not working: rekt_news, hacks_defillama). Large incidents usually appear within hours, not minutes.
+  Regulatory developments: 2 of 6 sources working (not working: cftc_press, cftc_enforcement, fca_news, federal_register). United States and United Kingdom official sources, plus press. Other regions through press only.

@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from . import scoring
+from . import preflight, scoring
 from .adapters import ADAPTERS
 from .adapters.ws import BinanceStream
 from .broker import depth_within
@@ -23,6 +23,8 @@ from .money import D, ONE
 from .news import feeds
 from .notify import enqueue
 from .portfolio import Env, Portfolio
+from .reports import closed
+from .research.stats import summarize
 from .strategies.base import Candidate, SymbolContext, regime
 from .strategies.registry import BOOKS, STRATEGIES, register
 from .timeutil import DAY, HOUR, MIN, from_ms, now_ms, pkt
@@ -36,7 +38,7 @@ class Engine:
         self.cfg, self.clock, self.log = cfg, clock, log
         self.http = http or PublicHttp()
         # Execution venues plus Coinbase as an independent price check.
-        self.ad = adapters if adapters is not None else {v: ADAPTERS[v](self.http) for v in dict.fromkeys((*cfg.venues, "coinbase"))}
+        self.ad = adapters if adapters is not None else {v: ADAPTERS[v](self.http) for v in dict.fromkeys((*cfg.venues, "kraken", "coinbase"))}  # Kraken also supplies the stablecoin rates
         dbs = dbs or {n: DB(cfg.db(n), n) for n in ("market", "primary", "experimental")}
         self.mkt, self.primary, self.exp = dbs["market"], dbs["primary"], dbs["experimental"]
         for d in {id(x): x for x in (self.primary, self.exp)}.values():
@@ -44,6 +46,7 @@ class Engine:
         self.instruments: dict[str, dict] = {}
         self.books: dict[str, tuple[DB, tuple[str, ...], list[Portfolio]]] = {}
         self.use_ws, self.ws, self._last_monitor = use_ws, None, 0
+        self.beat = lambda: None  # the worker records a heartbeat here, also during long scans
         self._load_instruments()
 
     # -- setup ---------------------------------------------------------------------------------
@@ -84,13 +87,27 @@ class Engine:
             self.mkt.feed_fail("fx", "market", store.FX_MAX_AGE, f"{type(e).__name__}: {e}", now)
 
     def open_books(self) -> None:
-        """Create or reload accounts. Creation needs real conversion rates; without them it waits."""
+        """Create or reload accounts. Creation needs a clean preflight of every venue and required feed,
+        so an unreachable exchange can never be given virtual capital. Until then it waits."""
         if self.books:
             return
         now = self.clock()
         fund = {v: self.ad[v].quote for v in self.cfg.venues}
         prim = tuple(r["version_id"] for r in self.primary.all("SELECT version_id FROM strategies WHERE status='primary'"))
         books = {"primary": (self.primary, prim)} | {b: (self.exp, vs) for b, vs in BOOKS.items()}
+        new = []
+        for name, (db, _) in books.items():
+            for z in self.cfg.sizes:
+                aid = f"{name}:{z}"
+                if not db.one("SELECT 1 FROM accounts WHERE account_id=?", (aid,)):
+                    new.append(aid)
+                elif lost := {r["venue"] for r in db.all("SELECT DISTINCT venue FROM ledger WHERE account_id=? AND kind='FUNDING'", (aid,))} - set(fund):
+                    raise RuntimeError(f"{aid} holds virtual capital at {', '.join(sorted(lost))}, which is no longer enabled. Enable it again; venues are fixed at inception.")
+        if new:
+            r = preflight.check(self.cfg, self.ad, self.mkt, self.clock, self.fx)
+            preflight.save(self.mkt, r)
+            if not r["ok"]:
+                raise preflight.PreflightError(f"{len(new)} accounts wait for: {', '.join(r['failed'])}")
         ready = {}
         for name, (db, vs) in books.items():
             ready[name] = (db, vs, [Portfolio.open(db, self.cfg, name, z, fund, self.fx, now) for z in self.cfg.sizes])
@@ -112,7 +129,12 @@ class Engine:
     def monitor(self) -> None:
         """Protective exits and pending entries. Runs regardless of pauses, news or coverage."""
         self._last_monitor = self.clock()
-        for venue, sym in self.active_symbols():
+        self.beat()
+        active = self.active_symbols()
+        idle = [v for v in self.cfg.venues if v not in {a for a, _ in active}]
+        # Quotes are only polled while something is open. An idle venue is neither healthy nor late.
+        self.mkt.x(f"DELETE FROM feeds WHERE feed IN ({','.join('?' * len(idle))})", [f"quotes_{v}" for v in idle])
+        for venue, sym in active:
             feed = f"quotes_{venue}"
             try:
                 q = self.quote(venue, sym)
@@ -291,12 +313,12 @@ class Engine:
 
     # -- hypothetical outcomes ---------------------------------------------------------------------------
     def evaluate_rejected(self) -> int:
-        """What rejected setups would have done. Stored apart from realised results."""
+        """What rejected and missed (never filled) setups would have done. Stored apart from realised results."""
         from .research.sim import Costs, simulate
         n, now = 0, self.clock()
         for db in (self.exp, self.primary):
             for r in db.all("SELECT s.signal_id, s.payload FROM signals s LEFT JOIN hypothetical h USING(signal_id) WHERE h.signal_id IS NULL AND s.known_at<? "
-                            "AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.signal_id=s.signal_id AND d.outcome='OPEN_ORDER') LIMIT 500", (now - 8 * DAY,)):
+                            "AND NOT EXISTS(SELECT 1 FROM positions p WHERE p.signal_id=s.signal_id) LIMIT 500", (now - 8 * DAY,)):
                 c = Candidate.from_dict(json.loads(r["payload"]))
                 bars = store.load(self.mkt, c.venue, c.symbol, "15m", 5000)
                 i = int(np.searchsorted(bars.t, c.known_at))
@@ -310,17 +332,25 @@ class Engine:
 
     # -- alerts ---------------------------------------------------------------------------------------------
     def dispatch_alerts(self) -> None:
-        """Primary events are grouped across the three sizes into one message; shadow books stay on the dashboard."""
+        """Events are grouped across the three sizes into one message. Primary books report everything.
+        Experimental books report halts and closes of at least the configured size, winners and losers alike."""
+        floor = float(self.cfg.raw.get("alerts", {}).get("experimental_min_abs_r", "0.9"))
         for name, (db, _, ps) in self.books.items():
             groups: dict[tuple, list] = {}
             for p in ps:
                 for a in p.take_alerts():
                     ident = a.get("signal_id") or (a.get("position") or {}).get("signal_id") or a.get("kind")
                     groups.setdefault((a["type"], ident), []).append((p, a))
-            if name != "primary":
-                continue
             for (typ, ident), xs in groups.items():
-                enqueue(self.primary, f"{typ}:{ident}:{xs[0][1]['ts'] // MIN}", typ, self.alert_text(db, typ, ident, xs), self.clock())
+                text, key = self.alert_text(db, typ, ident, xs), f"{typ}:{ident}:{xs[0][1]['ts'] // MIN}"
+                if name == "primary":
+                    enqueue(self.primary, key, typ, "VALIDATED PAPER (A1)\n" + text, self.clock())
+                    continue
+                ref = next((a for p, a in xs if p.size == self.cfg.reference), xs[0][1])
+                if typ == "HALT" or typ == "CLOSED" and abs(float(ref["position"]["r"])) >= floor:
+                    tr = summarize(closed(db, f"{name}:{self.cfg.reference}"), False)
+                    total = "" if not tr["n"] else f"\nBook '{name}' so far (USD {self.cfg.reference}): {tr['n']} closed, {tr['total_r']:+.2f}R, win rate {tr['win_rate']:.0%}."
+                    enqueue(self.primary, f"{name}:{key}", "EXPERIMENT", f"EXPERIMENTAL PAPER, NOT VALIDATED | book {name}\n{text}{total}", self.clock())
 
     def alert_text(self, db: DB, typ: str, ident, xs) -> str:
         L = [f"PAPER ONLY | {typ} | {ident}"]

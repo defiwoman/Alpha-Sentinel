@@ -64,6 +64,16 @@ RULES: tuple[Rule, ...] = (
     Rule(_G, "bitcoincore.org", r"/en/rss\.xml", 1.0),
     Rule(_G, "www.coindesk.com", r"/arc/outboundfeeds/rss/?", 1.0),
     Rule(_G, "cointelegraph.com", r"/rss", 1.0),
+    # Optional intelligence (news/sources.py)
+    Rule(_G, "www.cftc.gov", r"/RSS/(RSSGP/rssgp|RSSENF/rssenf)\.xml", 1.0),
+    Rule(_G, "www.fca.org.uk", r"/news/rss\.xml", 1.0),
+    Rule(_G, "www.federalregister.gov", r"/api/v1/documents\.json", 1.0),
+    *(Rule(_G, h, r"/latest\.rss", 1.0) for h in ("governance.aave.com", "gov.uniswap.org", "forum.arbitrum.foundation", "forum.solana.com")),
+    Rule(_G, "github.com", r"/[\w-]+/[\w-]+/releases\.atom", 1.0),
+    Rule(_G, "rekt.news", r"/rss/feed\.xml", 1.0),
+    Rule(_G, "api.llama.fi", r"/(hacks|v2/chains)", 1.0),
+    Rule(_G, "stablecoins.llama.fi", r"/stablecoins", 1.0),
+    Rule(_G, "www.okx.com", r"/api/v5/public/(instruments|liquidation-orders)", 0.5),
 )
 
 HL_TYPES = frozenset({"spotMeta", "spotMetaAndAssetCtxs", "metaAndAssetCtxs", "candleSnapshot", "l2Book", "recentTrades"})
@@ -166,3 +176,11 @@ class PublicHttp:
 
     def close(self) -> None:
         self._c.close()
+
+
+def dashboard_answers(password: str) -> bool:
+    """Container health probe. Reaches this machine only."""
+    try:
+        return httpx.get("http://127.0.0.1:8787/", auth=("health", password), timeout=5, trust_env=False).status_code == 200
+    except httpx.HTTPError:
+        return False

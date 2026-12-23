@@ -21,7 +21,20 @@
 | FRED | Macro context | Live | Context only. |
 | Hyperliquid perpetual statistics | Funding, open interest | Live | Context only. |
 
-**Not covered:** token unlocks, governance votes, on-chain flows, liquidations, Solana and Hyperliquid project blogs, and announcements from most top-100 projects. No free, verifiable feed was found for these. Entries are not blocked by events in those categories.
+### Optional intelligence, added for the server version
+
+All free and keyless. If one fails, the Sources page and the reports say so and nothing else changes. Forum posts can never block trading; a reported hack of USD 10 million or more can.
+
+| Category | Source | Status | Limit |
+|---|---|---|---|
+| Token unlocks | None | **Not covered** | Known calendars are paid. Only headlines that mention an unlock are caught |
+| Governance | Aave, Uniswap, Arbitrum, Solana forums | Not tested live | Discussion only, not binding votes |
+| Project announcements | GitHub releases of seven chains, plus the feeds above | Not tested live | Most top-100 projects have no source |
+| Liquidations | OKX public endpoint | Live | One exchange, so a sample |
+| On-chain flows | DefiLlama stablecoin supply and locked value | Live | Rough proxies. **Exchange inflows and outflows are not covered**: paid only |
+| Security incidents | DefiLlama hacks, rekt.news | Live | Hours, not minutes |
+| Regulation | Federal Register | Live | |
+| Regulation | CFTC, UK FCA | Not tested live | United States and United Kingdom only |
 
 ## Source register
 
@@ -46,7 +59,8 @@ Retrieved 2026-12-23 through search results and abstracts, not full papers. I fo
 | Market data, news, calendars, rankings | USD 0 |
 | Software | USD 0 |
 | Telegram bot, optional | USD 0 |
-| Server, if you choose to rent one | Your choice; none was bought or priced |
+| Oracle Always Free server | USD 0 within the limits in [ORACLE_DEPLOYMENT.md](ORACLE_DEPLOYMENT.md) |
+| Outside alarm (healthchecks.io free plan), optional | USD 0 |
 
 No paid data is recommended. With no validated strategy there is no return for it to improve at USD 1,000, 2,500 or 5,000.
 

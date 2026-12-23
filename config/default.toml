@@ -78,3 +78,13 @@ normalize_atr_multiple = 1.5
 required_feeds = ["fed_calendar", "bls_calendar", "fed_press", "sec_press", "coindesk", "cointelegraph", "status_exchanges"]
 max_age_min = 45
 calendar_max_age_min = 2880
+
+[alerts]
+# Experimental closes at or beyond this many R are sent at once, wins and losses alike. The rest are in the daily report.
+experimental_min_abs_r = "0.9"
+
+# Budgets for the research lab. They only slow it down; they never relax a gate.
+[lab]
+per_day = 3
+per_week = 15
+lifetime = 200

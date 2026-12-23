@@ -1,6 +1,6 @@
 # Architecture
 
-One worker process writes. The dashboard reads. All money is `Decimal`, all storage is UTC, all display is Asia/Karachi.
+One worker process writes the trading records. A research process writes only `research.db`. The dashboard and the backup process read. All money is `Decimal`, all storage is UTC, all display is Asia/Karachi.
 
 ```
 public APIs -> http_client (allowlist) -> adapters -> market/store -> market.db
@@ -19,7 +19,10 @@ databases -> dashboard (GET only, read-only connections)
 | `portfolio.py` | Risk engine and ledger for one account: reservations, halts, high-water mark, reconciliation at start. |
 | `broker.py` | Fills by walking a real order book after latency, with a cap on participation. |
 | `scoring.py` | The frozen 100-point rubric. Missing features score zero. |
-| `research/` | Historical simulation, block bootstrap, qualification, portfolio replay. |
+| `research/` | Historical simulation, block bootstrap, qualification, portfolio replay. Also the diagnosis, the controlled lab and the daily review. |
+| `preflight.py` | Checks every exchange, dollar rate and required feed. No account opens until all pass. |
+| `ops.py` | Separate process: daily verified backups, disk warning, and an alarm if the worker stops. |
+| `verify.py` | Checklist built from stored records. Missing evidence is never a pass. |
 
 Fixtures, backtests, experimental and primary results live in separate database files, and each file refuses to open under another namespace. Ledger tables reject updates and deletes through triggers.
 

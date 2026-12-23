@@ -6,6 +6,7 @@ environment, never stored, and scrubbed from every error.
 from __future__ import annotations
 
 import os
+import re
 
 import httpx
 
@@ -13,6 +14,7 @@ from .db import DB
 from .timeutil import MIN, now_ms
 
 MAX_ATTEMPTS = 5
+PART = 3800  # Telegram refuses messages above 4096 characters
 
 
 class Telegram:
@@ -39,14 +41,67 @@ class Telegram:
             raise ConnectionError(self._scrub(f"HTTP {r.status_code}: {d.get('description')}"))
         return f"telegram message {d['result']['message_id']}"
 
+    def chats(self) -> list[tuple[str, str]]:
+        """Chats that recently messaged the bot, for finding your own chat id during setup."""
+        try:
+            d = self._c.get(f"https://api.telegram.org/bot{self._token}/getUpdates").json()
+        except Exception as e:
+            raise ConnectionError(self._scrub(e)) from None
+        if not d.get("ok"):
+            raise ConnectionError(self._scrub(d.get("description")))
+        seen = [m["chat"] for u in d["result"] if (m := u.get("message") or u.get("channel_post"))]
+        return sorted({(str(c["id"]), str(c.get("type"))) for c in seen})
+
     def _scrub(self, e) -> str:
         return f"{type(e).__name__ if isinstance(e, Exception) else ''} {e}".replace(self._token, "[token]").strip()
 
 
+class Deadman:
+    """Optional ping to healthchecks.io. If the whole server dies the pings stop, and that service
+    alerts the owner. Off unless the owner supplies a check id. The ping carries no data."""
+
+    def __init__(self, check_id: str, transport=None):
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", check_id):
+            raise ValueError("ALPHA_HEALTHCHECK_ID must be the 36-character id only")
+        self._id, self._c = check_id, httpx.Client(timeout=10, follow_redirects=False, transport=transport)
+
+    @classmethod
+    def from_env(cls) -> "Deadman | None":
+        i = os.environ.get("ALPHA_HEALTHCHECK_ID", "").strip()
+        return cls(i) if i else None
+
+    def ping(self) -> None:
+        try:
+            r = self._c.get(f"https://hc-ping.com/{self._id}")
+        except Exception as e:
+            raise ConnectionError(f"{type(e).__name__}: {e}".replace(self._id, "[id]")) from None
+        if r.status_code != 200:
+            raise ConnectionError(f"HTTP {r.status_code}")
+
+
+def split(body: str, size: int = PART) -> list[str]:
+    """Cut long text at line breaks so nothing is dropped on delivery."""
+    out, cur = [], ""
+    for line in body.split("\n"):
+        while len(line) > size:
+            out, cur, line = [*out, *([cur] if cur else []), line[:size]], "", line[size:]
+        if cur and len(cur) + len(line) + 1 > size:
+            out, cur = [*out, cur], line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    return [*out, cur]
+
+
 def enqueue(db: DB, key: str, kind: str, body: str, now: int | None = None) -> bool:
-    """One message per key, forever. Restarts cannot duplicate it."""
-    now = now or now_ms()
-    return db.x("INSERT OR IGNORE INTO outbox(key,kind,body,created_at,state,next_attempt) VALUES(?,?,?,?,'QUEUED',?)", (key, kind, body, now, now)).rowcount == 1
+    """One message per key, forever. Restarts cannot duplicate it. Long texts become numbered parts."""
+    now, parts = now or now_ms(), split(body)
+    with db.tx():
+        new = False
+        for i, p in enumerate(parts):
+            text = p if len(parts) == 1 else f"({i + 1}/{len(parts)})\n{p}"
+            new |= db.x("INSERT OR IGNORE INTO outbox(key,kind,body,created_at,state,next_attempt) VALUES(?,?,?,?,'QUEUED',?)",
+                        (key if i == 0 else f"{key}#{i + 1}", kind, text, now + i, now)).rowcount == 1
+    return new
 
 
 def flush(db: DB, sender: Telegram | None, now: int | None = None) -> dict:

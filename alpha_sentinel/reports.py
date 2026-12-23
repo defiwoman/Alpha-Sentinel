@@ -7,11 +7,14 @@ from datetime import timedelta
 
 from .db import DB, j
 from .money import D
+from .news import feeds
 from .notify import enqueue
 from .research.stats import review_verdict, summarize
 from .timeutil import DAY, HOUR, MIN, PKT, from_ms, now_ms, pkt, to_ms
 
 BANNER = "PAPER ONLY. Simulated research record. Not advice and not an instruction to trade."
+METHOD = {"base": "Baseline breakout (reference)", "ict": "1 ICT", "smc": "2 Smart Money Concepts", "wyckoff": "3 Wyckoff", "elliott": "4 Elliott Wave", "vsa": "5 Volume Spread Analysis",
+          "fib": "6 Fibonacci", "flow": "7 Order flow", "q-trend": "8 Quant: trend", "q-revert": "8 Quant: mean reversion", "q-volbreak": "8 Quant: volatility breakout", "q-relstr": "8 Quant: relative strength"}
 
 
 def schedule(now: int) -> list[tuple[str, int, int]]:
@@ -113,12 +116,12 @@ def scan_lines(mkt: DB, db: DB, book: str, a: int, b: int, eligible: int) -> lis
 
 
 def experimental_lines(exp: DB, a: int, b: int, cfg) -> list[str]:
-    L = [f"Experimental shadow books, USD {cfg.reference} account (price-only, not validated, never counted toward review):"]
+    L = [f"EXPERIMENTAL PAPER TRADING, USD {cfg.reference} account per methodology (forward, price-only, not validated, never counted toward review):"]
     for r in exp.all("SELECT account_id, book FROM accounts WHERE size=? AND book<>'primary' ORDER BY book", (str(cfg.reference),)):
         w, al = summarize(closed(exp, r["account_id"], a, b), False), summarize(closed(exp, r["account_id"], 0, b), False)
         n = open_at(exp, r["account_id"], b)
         rate = "unavailable" if al["win_rate"] is None else f"{al['win_rate']:.0%}"
-        L.append(f"  {r['book']}: window {w['n']} closed" + (f" {w['total_r']:+.2f}R" if w["n"] else "") + f"; all {al['n']} closed" + (f" {al['total_r']:+.2f}R" if al["n"] else "") + f", win rate {rate}, open {n}")
+        L.append(f"  {METHOD.get(r['book'], r['book'])}: window {w['n']} closed" + (f" {w['total_r']:+.2f}R" if w["n"] else "") + f"; all {al['n']} closed" + (f" {al['total_r']:+.2f}R" if al["n"] else "") + f", win rate {rate}, open {n}")
     return L
 
 
@@ -179,19 +182,26 @@ def upcoming(mkt: DB, a: int, b: int) -> list[str]:
     return [f"{pkt(e['event_time'])} {e['title']} [{e['reliability']}]" for e in mkt.all("SELECT * FROM calendar WHERE cancelled_at IS NULL AND event_time BETWEEN ? AND ? ORDER BY event_time", (a, b))]
 
 
-def build(kind: str, mkt: DB, prim: DB, exp: DB, cfg, a: int, b: int, now: int, fixture: bool = False) -> tuple[str, dict]:
+def build(kind: str, mkt: DB, prim: DB, exp: DB, cfg, a: int, b: int, now: int, fixture: bool = False, lab: DB | None = None) -> tuple[str, dict]:
     elig = prim.val("SELECT COUNT(*) FROM strategies WHERE status='primary'")
     head = {"morning": "Overnight summary", "daily": "Daily ledger summary", "weekly": "Weekly research comparison"}[kind]
     L = [("FIXTURE DATA. NOT REAL RESULTS.\n" if fixture else "") + f"Alpha Sentinel | {head}", BANNER, f"Window {pkt(a)} to {pkt(b)}", ""]
-    L += ["Primary accounts", *account_lines(prim, "primary", a, b), "", "Scanner", *scan_lines(mkt, prim, "primary", a, b, elig), *feed_lines(mkt, now), ""]
+    L += ["VALIDATED PAPER TRADING (primary A1 accounts)", *account_lines(prim, "primary", a, b), "", "Scanner", *scan_lines(mkt, prim, "primary", a, b, elig), *feed_lines(mkt, now), ""]
     if kind == "morning":
+        L += ["Derivatives and flows (context only, never a trade trigger)", *feeds.intel_context(mkt, now), ""]
         L += ["Market context", *context_lines(mkt, now), "", "Events in the next 48 hours", *(upcoming(mkt, now, now + 2 * DAY) or ["None listed in the stored calendar."])]
         dev = exp.all("SELECT s.asset, s.version_id, s.venue, s.known_at, d.outcome, d.reasons FROM signals s JOIN decisions d USING(signal_id) WHERE d.account_id LIKE ? AND d.account_id NOT LIKE 'primary:%' AND s.known_at>=? ORDER BY s.known_at DESC LIMIT 10", (f"%:{cfg.reference}", a))
         L += ["", "Recent experimental setups", *([f"{pkt(r['known_at'])} {r['asset']} {r['version_id']} on {r['venue']}: {r['outcome']} {', '.join(json.loads(r['reasons'])[:3])}" for r in dev] or ["None."])]
     news = mkt.all("SELECT * FROM news WHERE severity='high' AND first_observed>=? AND first_observed<? ORDER BY first_observed DESC LIMIT 8", (a, b))
     L += ["", "High-severity news", *([f"[{n['confirmation']}] {n['title']} {n['url']}" for n in news] or ["None stored. " + ("" if mkt.val("SELECT COUNT(*) FROM feeds WHERE kind='news' AND last_success IS NOT NULL") else "No news feed has succeeded yet, so this is not evidence of a quiet market.")])]
     L += ["", *experimental_lines(exp, a, b, cfg)]
+    if kind != "daily":
+        L += ["", "Market intelligence coverage", *feeds.intel_lines(mkt, now)]
     if kind == "weekly":
+        from .research import review
+        from .research.lab import report_lines
+        L += ["", "HISTORICAL RESEARCH LAB", *(report_lines(lab, a, b) if lab else ["The research service has not produced any records yet."])]
+        L += ["", "Daily review notes on experimental paper trades", *review.note_lines(exp, a, b)]
         L += ["", f"Trade review, USD {cfg.reference} accounts, worst first (R before exit costs for best and worst)", *review_lines(mkt, prim, exp, a, b, cfg)]
         L += ["", "Rejected setups, hypothetical outcomes (kept apart from results)"]
         for r in exp.all("SELECT s.version_id v, COUNT(*) n, SUM(h.outcome='TRADE') t, AVG(h.r) r FROM hypothetical h JOIN signals s USING(signal_id) GROUP BY v ORDER BY v"):
@@ -220,7 +230,7 @@ def progress(prim: DB, cfg, now: int) -> dict:
     return {"days": days, "evidence_clock_started": start, "verdict": review_verdict(tr, stressed, days, dd, len(bands), violations, defects)}
 
 
-def run_due(mkt: DB, prim: DB, exp: DB, cfg, now: int | None = None, out_dir=None) -> list[str]:
+def run_due(mkt: DB, prim: DB, exp: DB, cfg, now: int | None = None, out_dir=None, lab: DB | None = None) -> list[str]:
     now = now or now_ms()
     first = mkt.val("SELECT MIN(ts) FROM heartbeats WHERE component='worker'")
     made = []
@@ -228,7 +238,7 @@ def run_due(mkt: DB, prim: DB, exp: DB, cfg, now: int | None = None, out_dir=Non
         key = f"{kind}:{b}"
         if first is None or first > b or now - b > DAY or prim.one("SELECT 1 FROM reports WHERE key=?", (key,)):
             continue
-        body, data = build(kind, mkt, prim, exp, cfg, a, b, now, fixture=prim.namespace == "fixture")
+        body, data = build(kind, mkt, prim, exp, cfg, a, b, now, fixture=prim.namespace == "fixture", lab=lab)
         if now - b > HOUR:
             body = f"LATE: generated {pkt(now)} after downtime\n" + body
         with prim.tx():

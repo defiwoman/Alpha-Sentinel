@@ -25,9 +25,9 @@ def save(db: DB, s: Series, source: str) -> int:
 
 
 def load(db: DB, venue: str, symbol: str, tf: str, limit: int = 2000, until: int | None = None) -> Series:
-    r = db.con.execute("SELECT t,o,h,l,c,v,qv,n,tb FROM candles WHERE venue=? AND symbol=? AND tf=? AND t<? ORDER BY t DESC LIMIT ?",
-                       (venue, symbol, tf, until if until is not None else 1 << 60, limit)).fetchall()
-    a = np.array([[np.nan if x is None else x for x in row] for row in reversed(r)], float).reshape(-1, 9)
+    r = db.all("SELECT t,o,h,l,c,v,qv,n,tb FROM candles WHERE venue=? AND symbol=? AND tf=? AND t<? ORDER BY t DESC LIMIT ?",
+               (venue, symbol, tf, until if until is not None else 1 << 60, limit))
+    a = np.array([[np.nan if x is None else x for x in row.values()] for row in reversed(r)], float).reshape(-1, 9)
     return Series.from_rows(a, tf, venue, symbol)
 
 
@@ -117,10 +117,16 @@ def correlation(db: DB, a: tuple[str, str] | None, b: tuple[str, str] | None, da
     return None if c != c else c
 
 
+def thin_equity(db: DB, now: int) -> None:
+    """Experimental books only: after 30 days keep each hour's first mark and its worst drawdown."""
+    db.x("DELETE FROM equity WHERE ts<? AND account_id NOT LIKE 'primary:%' AND (account_id, ts) NOT IN (SELECT account_id, MIN(ts) FROM equity GROUP BY account_id, ts/3600000) "
+         "AND (account_id, ts) NOT IN (SELECT account_id, ts FROM (SELECT account_id, ts, MAX(CAST(drawdown AS REAL)) FROM equity GROUP BY account_id, ts/3600000))", (now - 30 * DAY,))
+
+
 def prune(db: DB, now: int) -> None:
-    """Raw ticks are bulky; keep 14 days of quotes and trades. Decisions store their own snapshots."""
-    db.x("DELETE FROM quotes WHERE recv_ts<?", (now - 14 * DAY,))
-    db.x("DELETE FROM public_trades WHERE ts<?", (now - 14 * DAY,))
+    """Raw ticks are bulky and nothing older than a day is read; keep 3 days. Decisions store their own snapshots."""
+    db.x("DELETE FROM quotes WHERE recv_ts<?", (now - 3 * DAY,))
+    db.x("DELETE FROM public_trades WHERE ts<?", (now - 3 * DAY,))
     db.x("DELETE FROM heartbeats WHERE ts<?", (now - 120 * DAY,))
 
 

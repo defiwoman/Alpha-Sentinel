@@ -293,7 +293,7 @@ def benchmarks(root: Path, a: int, b: int, cfg) -> dict:
     return out
 
 
-def main(out_dir: Path | None = None, open_holdout: bool = True, log=print) -> dict:
+def main(out_dir: Path | None = None, open_holdout: bool = False, log=print) -> dict:
     cfg = config.load()
     root = cfg.data_dir / "archive"
     out_dir = out_dir or cfg.data_dir / "backtest"
@@ -317,6 +317,14 @@ def main(out_dir: Path | None = None, open_holdout: bool = True, log=print) -> d
                          (now_ms(), sid, STRATEGIES[sid].spec_hash(), "study", w, sc, uni_hash, j(m), PLAN["id"]))
     log(f"studies done ({time.time() - t0:.0f}s)")
     passed = [s for s, r in results.items() if r["qualified"]]
+    if open_holdout:
+        # One opening per frozen specification, recorded before the result is known.
+        seen = {r["spec_hash"] for r in db.all("SELECT spec_hash FROM holdout_openings")}
+        again = [s for s in passed if STRATEGIES[s].spec_hash() in seen]
+        if again:
+            raise RuntimeError(f"the holdout was already used for {again}; it cannot be tested twice")
+        for s in passed:
+            db.x("INSERT INTO holdout_openings VALUES(?,?,?)", (STRATEGIES[s].spec_hash(), s, now_ms()))
     if passed and open_holdout:
         jobs = [(str(root), sid, {"holdout": in_window(cands[sid], "holdout")}) for sid in passed]
         with ProcessPoolExecutor(4) as ex:

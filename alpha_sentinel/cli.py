@@ -65,7 +65,17 @@ def backup(cfg, dest: Path) -> None:
 
 
 def restore(cfg, src: Path) -> None:
+    """From a backup folder or one of the packed .tar.gz files."""
     from .db import WriterLock
+    if src.is_file():
+        import tarfile
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=cfg.data_dir) as t:
+            with tarfile.open(src) as a:
+                a.extractall(t, filter="data")
+            return restore(cfg, Path(t))
+    if not list(src.glob("*.db")):
+        raise SystemExit(f"no database found in {src}")
     lock = WriterLock(cfg.data_dir)
     try:
         for f in sorted(src.glob("*.db")):
@@ -84,6 +94,57 @@ def restore(cfg, src: Path) -> None:
         lock.release()
 
 
+def healthcheck(cfg, part: str) -> int:
+    """Exit code for Docker. Quiet unless something is wrong."""
+    from .ops import STALE, heartbeat
+    if part == "dashboard":
+        from .http_client import dashboard_answers
+        ok = dashboard_answers(os.environ.get("ALPHA_DASHBOARD_PASSWORD", ""))
+        if not ok:
+            print("dashboard: no answer")
+        return 0 if ok else 1
+    if part == "ops":
+        f = Path(os.environ.get("ALPHA_BACKUP_DIR", "/backups")) / "ops_state.json"
+        ok = f.exists() and now_ms() - json.loads(f.read_text()).get("seen", 0) < 300_000
+    else:
+        hb = heartbeat(cfg, part)
+        ok = hb is not None and now_ms() - hb < STALE[part]
+    if not ok:
+        print(f"{part}: no recent sign of life")
+    return 0 if ok else 1
+
+
+def lab_loop(cfg, log) -> None:
+    """The research service: keep history current, then one bounded session a day at low priority."""
+    import signal
+    import threading
+    from .db import DB, WriterLock
+    from .market.history import fetch
+    from .research import lab
+    from .timeutil import DAY, HOUR
+    os.nice(15)
+    lock, stop = WriterLock(cfg.data_dir / "lab"), threading.Event()
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda *_: (stop.set(), sys.exit(0)))
+    db = DB(cfg.db("research"), "research")
+    beat = lambda *_: db.x("INSERT OR IGNORE INTO heartbeats VALUES('research',?)", (now_ms(),))  # noqa: E731
+    root, last = cfg.data_dir / "archive", 0
+    while not stop.is_set():
+        beat()
+        try:
+            uni = root / "universe.json"
+            # The archive publishes whole months, so a weekly look for new files is plenty.
+            if not uni.exists() or now_ms() - uni.stat().st_mtime * 1000 > 7 * DAY:
+                fetch(root, 8, lambda m: (beat(), log(m)))
+            if now_ms() - last >= DAY:
+                log(f"research session: {lab.step(cfg, log, beat)}")
+                last = now_ms()
+        except Exception as e:
+            log(f"research: {type(e).__name__}: {e}; trying again in an hour")
+        stop.wait(HOUR / 1000)
+    lock.release()
+
+
 def main(argv=None) -> int:
     _env_file()
     ap = argparse.ArgumentParser(prog="alpha-sentinel", description="Paper-only crypto spot research. No live mode exists.")
@@ -92,6 +153,12 @@ def main(argv=None) -> int:
     sub.add_parser("demo", help="offline FIXTURE run of the whole pipeline").add_argument("--out", type=Path)
     sub.add_parser("health", help="check every live public feed once")
     sub.add_parser("worker", help="run the persistent paper worker")
+    sub.add_parser("preflight", help="live check of every exchange and required feed; creates no account")
+    sub.add_parser("verify", help="deployment checklist from stored records")
+    sub.add_parser("ops", help="backups and the independent worker alarm")
+    sub.add_parser("lab", help="controlled research: one session now, a report, or the daily service").add_argument("action", choices=["run", "report", "service"])
+    sub.add_parser("healthcheck", help="exit code for Docker").add_argument("part", choices=["worker", "dashboard", "ops", "research"])
+    sub.add_parser("telegram-chats", help="show the chat id of whoever messaged your bot")
     d = sub.add_parser("dashboard", help="serve the read-only dashboard")
     d.add_argument("--host", default="127.0.0.1")
     d.add_argument("--port", type=int, default=8787)
@@ -109,7 +176,7 @@ def main(argv=None) -> int:
     n = sub.add_parser("clear-news", help="clear a news item after review")
     n.add_argument("news_id")
     n.add_argument("--note", required=True)
-    sub.add_parser("research", help="run the preregistered historical study")
+    sub.add_parser("research", help="run the preregistered historical study").add_argument("--open-holdout", action="store_true", help="one-time final test of versions that passed; cannot be repeated")
     b = sub.add_parser("backup")
     b.add_argument("dest", type=Path)
     b = sub.add_parser("restore")
@@ -123,6 +190,34 @@ def main(argv=None) -> int:
         run(cfg, a.out).close()
     elif a.cmd == "health":
         return health(cfg)
+    elif a.cmd == "preflight":
+        from . import preflight
+        r = preflight.standalone(cfg)
+        print("\n".join(preflight.lines(r)))
+        return 0 if r["ok"] else 1
+    elif a.cmd == "verify":
+        from .verify import main as verify
+        return verify(cfg, Path(os.environ.get("ALPHA_BACKUP_DIR", "backups")))
+    elif a.cmd == "ops":
+        from .ops import Ops
+        Ops(cfg, Path(os.environ.get("ALPHA_BACKUP_DIR", "backups")), log=lambda m: print(iso(now_ms()), m, flush=True)).run()
+    elif a.cmd == "healthcheck":
+        return healthcheck(cfg, a.part)
+    elif a.cmd == "telegram-chats":
+        from .notify import Telegram
+        if not os.environ.get("TELEGRAM_BOT_TOKEN"):
+            raise SystemExit("TELEGRAM_BOT_TOKEN is empty in .env")
+        c = Telegram(os.environ["TELEGRAM_BOT_TOKEN"], "").chats()
+        print("\n".join(f"chat id {i} ({k})" for i, k in c) or "Nobody has messaged the bot yet. Send it any message in Telegram, then run this again.")
+    elif a.cmd == "lab":
+        from .research import lab
+        log = lambda m: print(iso(now_ms()), m, flush=True)  # noqa: E731
+        if a.action == "service":
+            lab_loop(cfg, log)
+        elif a.action == "run":
+            log(lab.step(cfg, log))
+        else:
+            print("\n".join(lab.report_lines(DB(cfg.db("research"), "research"), 0, now_ms())))
     elif a.cmd == "worker":
         from .worker import Worker
         Worker(cfg, log=lambda m: print(iso(now_ms()), m, flush=True)).run()
@@ -137,7 +232,8 @@ def main(argv=None) -> int:
         dbs = [DB(cfg.db("fixture"), "fixture")] * 3 if a.fixture else [DB(cfg.db(x), x) for x in ("market", "primary", "experimental")]
         now = now_ms() if not a.fixture else dbs[0].val("SELECT MAX(ts) FROM heartbeats")
         w = next(x for x in reports.schedule(now) if x[0] == a.kind)
-        print(reports.build(a.kind, *dbs, cfg, w[1], w[2], now, fixture=a.fixture)[0])
+        lab = DB(cfg.db("research"), "research", read_only=True) if not a.fixture and cfg.db("research").exists() else None
+        print(reports.build(a.kind, *dbs, cfg, w[1], w[2], now, fixture=a.fixture, lab=lab)[0])
     elif a.cmd == "notify-test":
         from .notify import Telegram, enqueue, flush
         db, k = DB(cfg.db("primary"), "primary"), f"test:{now_ms()}"
@@ -152,7 +248,7 @@ def main(argv=None) -> int:
         print("queued; the worker applies it within a few seconds, or at its next start if stopped")
     elif a.cmd == "research":
         from .research.run import main as research
-        print(research()["holdout_status"])
+        print(research(open_holdout=a.open_holdout)["holdout_status"])
     elif a.cmd == "backup":
         backup(cfg, a.dest)
     elif a.cmd == "restore":

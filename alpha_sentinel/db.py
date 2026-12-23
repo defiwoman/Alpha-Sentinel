@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .timeutil import now_ms
 
-NAMESPACES = ("market", "primary", "experimental", "backtest", "fixture")
+NAMESPACES = ("market", "primary", "experimental", "backtest", "research", "fixture")
 _MIG = Path(__file__).parent / "migrations"
 
 
@@ -36,7 +36,7 @@ class DB:
         self.con.execute("PRAGMA busy_timeout=15000")
         self.con.execute("PRAGMA foreign_keys=ON")
         self._depth = 0
-        self._lock = threading.RLock()  # candle syncs run in a few threads
+        self._lock = threading.RLock()  # candle syncs and the news collector use other threads
         if not read_only:
             self.con.execute("PRAGMA journal_mode=WAL")
             self.con.execute("PRAGMA synchronous=FULL")
@@ -73,22 +73,33 @@ class DB:
                 self.con.execute("COMMIT")
 
     def x(self, sql: str, args=()) -> sqlite3.Cursor:
-        return self.con.execute(sql, args)
+        """For writes. Every call holds the lock until SQLite is finished: threads share this
+        connection, and interleaved statements can fail or silently return another thread's rows."""
+        with self._lock:
+            return self.con.execute(sql, args)
 
     def many(self, sql: str, rows) -> None:
         with self.tx():
             self.con.executemany(sql, rows)
 
     def all(self, sql: str, args=()) -> list[dict]:
-        return [dict(r) for r in self.con.execute(sql, args)]
+        with self._lock:
+            return [dict(r) for r in self.con.execute(sql, args).fetchall()]
 
     def one(self, sql: str, args=()) -> dict | None:
-        r = self.con.execute(sql, args).fetchone()
+        r = self._first(sql, args)
         return dict(r) if r else None
 
     def val(self, sql: str, args=()):
-        r = self.con.execute(sql, args).fetchone()
+        r = self._first(sql, args)
         return r[0] if r else None
+
+    def _first(self, sql: str, args):
+        with self._lock:
+            c = self.con.execute(sql, args)
+            r = c.fetchone()
+            c.close()
+            return r
 
     def meta(self, key: str) -> str | None:
         return self.val("SELECT value FROM meta WHERE key=?", (key,))

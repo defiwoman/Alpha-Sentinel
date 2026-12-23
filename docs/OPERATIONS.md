@@ -1,5 +1,7 @@
 # Operations
 
+**Oracle Cloud server: follow [ORACLE_DEPLOYMENT.md](ORACLE_DEPLOYMENT.md) and [TELEGRAM.md](TELEGRAM.md).** The rest of this page covers other ways to run it, and pauses and reviews. On the Oracle server, write `sudo sentinel` where this page says `.venv/bin/alpha-sentinel`.
+
 The worker must run continuously to accumulate evidence. A laptop that sleeps produces gaps, and the reports show them as downtime. Nothing here is deployed for you.
 
 ## Windows
@@ -29,7 +31,7 @@ sudo cp /opt/alpha-sentinel/scripts/alpha-sentinel.service /etc/systemd/system/ 
 
 Logs: `journalctl -u alpha-sentinel -f`. Stop: `sudo systemctl stop alpha-sentinel`. Keep the clock synchronised; a skew above two seconds blocks the affected venue.
 
-Binance does not serve some regions. Run `alpha-sentinel health` on the server before you rely on it. If a venue is unavailable where you run this, remove it from `execution_venues` in `config/default.toml` **before the first worker start**, because funding is split across venues once, at inception.
+Binance does not serve some regions. Run `alpha-sentinel preflight` first. No account opens until every exchange passes. To leave one out, set `ALPHA_EXECUTION_VENUES` **before the first start** (at least two), because funding is split across venues once.
 
 ## Docker
 
@@ -97,7 +99,7 @@ Existing files are renamed, not deleted. On the next start every account is rebu
 | Symptom | Meaning |
 |---|---|
 | "Another worker already holds the writer lock" | One is already running. |
-| Accounts never appear | A venue or the Kraken stablecoin rate is unreachable. Run `health`. |
+| Accounts never appear | An exchange, dollar rate or required feed is failing. Run `preflight`; it names it. |
 | Every setup fails `COVERAGE:*` | A required news or calendar feed is late. The Sources page names it. |
 | `CANDLE_GAP` | The venue omitted bars. Entries stay blocked until the window is clean. |
 | "changed after it was frozen" | Strategy code was edited in place. Add a new version instead. |

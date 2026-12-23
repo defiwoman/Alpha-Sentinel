@@ -116,8 +116,39 @@ The baseline book reached the 8% drawdown pause and stopped trading, as designed
 - **Repeat runs.** The first study run crashed after the trade study, in the replay stage, and was rerun. Both runs are in the trials log. One combination was replaced before any returns were computed because its conditions contradicted each other.
 - **Not built:** funding, open interest, liquidations and on-chain flows as strategy inputs, and simulated depegs or crashes over the historical replay. Depeg and crash behaviour is covered by tests only.
 
-## What would come next
+## Why the 40 versions failed
 
-A new idea needs a new version, registered before testing. The validation window has now been seen, so any new idea needs fresh data as well: the untouched holdout can be used once.
+`research/diagnose.py` checks each version against eleven causes. One version can have several. "Cannot tell" mostly means too few trades. These are leads, not proof.
+
+| Cause | Found in | Cannot tell |
+|---|--:|--:|
+| Insufficient sample size | 18 | 0 |
+| Excessive trading costs | 17 | 15 |
+| Inappropriate market regime | 14 | 20 |
+| Poor entry timing | 13 | 15 |
+| Weak statistical evidence | 13 | 15 |
+| Poor risk-to-reward | 11 | 15 |
+| Excessive drawdown | 8 | 23 |
+| Incorrect exit timing | 4 | 15 |
+| Overfitting | 2 | 15 |
+| Indicator redundancy | 2 | 38 |
+| Missing market intelligence | 0 | 40 |
+
+Costs are not the whole story. The baseline intraday version lost 0.35 R per trade, and about 0.19 R even before costs. Volatility breakout swing made about 0.09 R before costs and nothing after.
+
+## The research lab
+
+The `research` service continues this work every day, within limits it cannot change:
+
+- At most 3 new hypotheses a day, 15 a week and 200 ever, from a fixed menu of single changes to existing versions. Never a lower reward-to-risk ratio.
+- Each is registered before it runs, and runs once. Failures cannot be edited or deleted.
+- Walk-forward over 2021-01-01 to 2025-04-01: settings are chosen on past half-years and scored on the next.
+- To pass: every study gate above, better than its unchanged parent, and significant after allowing for **every** test ever made, the first 40 included.
+- The holdout, 2025-04-01 to 2026-12-01, is refused by the code and by the database.
+- A survivor then waits for at least 180 days of new market data. The best outcome is "owner review". Nothing is ever promoted automatically.
+
+**First session, 2026-12-23: 15 tested, 12 failed, 3 had too little data, 0 passed.** Changes to entry chase limits, stop size, stop room, reward ratio, holding time and volatility filter did not rescue the versions they were applied to. The closest, relative-strength swing limited by volatility, had an interval of -0.15 R to +0.81 R, which includes a loss. Your server tests the same first ideas and should reach the same answers.
+
+The daily review looks at closed, rejected and missed experimental trades. The weekly report lists every experiment, failed ones included.
 
 Regenerate the tables with `.venv/bin/python scripts/research_report.py`.

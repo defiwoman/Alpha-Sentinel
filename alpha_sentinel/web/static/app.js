@@ -38,10 +38,10 @@ async function overview(m, o) {
   m.innerHTML = `
   ${o.eligible ? "" : '<p class="note">No strategy version has passed historical validation, so the primary accounts stay in cash. Experimental books run separately and never count toward review.</p>'}
   ${bad.length ? `<p class="note">${bad.length} of ${o.feeds.length} feeds failing or late: ${esc(bad.map((f) => f.feed).join(", "))}. Entries that need them are blocked. A silent feed is not evidence of safety.</p>` : ""}
-  <h2>Primary accounts</h2>
+  <h2>Validated paper trading: primary accounts</h2>
   <p class="muted">Three independent virtual accounts replaying the same ideas. They are never summed.</p>
   <div class="stats">${prim.map((a) => `<div class="card"><div class="muted">USD ${esc(a.size)}${a.size === o.reference ? " (reference)" : ""}</div><div class="big">${num(a.equity?.equity)}</div><div>${signed(a.equity ? 100 * (a.equity.equity / a.size - 1) : null, 2, "%")} since inception</div><div class="muted">Cash ${num(a.equity?.cash)} | drawdown ${pct(a.equity ? +a.equity.drawdown : null, 2)} | open ${a.open} | closed ${a.stats.n}</div>${a.halts.length ? `<div class="neg">Halted: ${esc(a.halts.join(", "))}</div>` : ""}${a.equity?.stale ? '<div class="neg">Marks are stale</div>' : ""}</div>`).join("") || '<p class="muted">Accounts open once every enabled venue has a real USD conversion rate.</p>'}</div>
-  <div class="row"><label>Book <select id="bk">${[...new Set(["primary", ...o.accounts.map((a) => a.book)])].map((b) => `<option ${b === book ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label></div>
+  <div class="row"><label>Book <select id="bk">${[...new Set(["primary", ...o.accounts.map((a) => a.book)])].map((b) => `<option value="${esc(b)}" ${b === book ? "selected" : ""}>${b === "primary" ? "Primary (validated paper)" : "Experimental: " + esc(o.methods[b] || b)}</option>`).join("")}</select></label></div>
   <h2>Return since inception</h2><p class="muted">Lines overlap when all three accounts size a trade in proportion.</p><div class="legend" id="lg"></div><div class="chart" id="eq"></div>
   <h2>Drawdown from high-water mark</h2><div class="chart" id="dd"></div>
   <h2>Open positions</h2><div id="op"></div>
@@ -62,7 +62,7 @@ async function scanner(m, o) {
   const [ins, dec, cl, uni] = await Promise.all([get("/api/instruments"), get(`/api/decisions?book=${book}&limit=200`), get(`/api/positions?book=${book}&state=CLOSED`), get("/api/universe")]);
   m.innerHTML = `<div class="row"><label>Market <select id="mk">${ins.map((i, k) => `<option value="${k}">${esc(i.asset)} on ${esc(i.venue)} (${esc(i.symbol)})</option>`).join("")}</select></label>
   <label>Timeframe <select id="tf"><option>15m</option><option selected>1h</option><option>4h</option><option>1d</option></select></label>
-  <label>Book <select id="bk">${[...new Set(["primary", ...o.accounts.map((a) => a.book)])].map((b) => `<option ${b === book ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label></div>
+  <label>Book <select id="bk">${[...new Set(["primary", ...o.accounts.map((a) => a.book)])].map((b) => `<option value="${esc(b)}" ${b === book ? "selected" : ""}>${b === "primary" ? "Primary (validated paper)" : "Experimental: " + esc(o.methods[b] || b)}</option>`).join("")}</select></label></div>
   <div id="cv">${ins.length ? '<div class="chart" id="cc"></div>' : '<p class="muted">No candles stored yet.</p>'}</div>
   <h2>Setups and decisions, USD ${esc(o.reference)} account</h2>${table([["Bar close", (d) => when(d.ts)], ["Asset", (d) => `<button class="link" data-sig="${esc(d.signal_id)}">${esc(d.asset)}</button>`], ["Venue", (d) => esc(d.venue)], ["Strategy", (d) => esc(d.version_id)], ["Score", (d) => d.score, "n"], ["Outcome", (d) => (d.outcome === "OPEN_ORDER" ? "Paper order" : "No trade")], ["Reasons", (d) => esc(d.reasons.join(", "))]], dec, "No setups recorded for this book.")}
   <h2>Closed positions</h2>${positions(cl, "No closed positions.")}
@@ -75,10 +75,10 @@ async function scanner(m, o) {
 const exportsRow = (ts) => `<div class="row"><span class="muted">CSV:</span>${ts.map((t) => `<a href="/api/export/${t}.csv?book=${encodeURIComponent(book)}">${t}</a>`).join("")}</div>`;
 
 async function research(m) {
-  const { results: r, unevaluated } = await get("/api/research");
+  const { results: r, unevaluated, lab } = await get("/api/research");
   if (!r) { m.innerHTML = '<p class="muted">No historical study has been run. Use <code>alpha-sentinel research</code>.</p>'; return; }
   const v = Object.entries(r.studies), g = (x, w, s = "base") => x[1][w]?.[s] || {};
-  m.innerHTML = `<h2>Historical study on real Binance archive data</h2>
+  m.innerHTML = `<h2>Research lab: every experiment, failed ones included</h2>${lab.map((x) => `<p>${esc(x)}</p>`).join("")}<h2>Historical study on real Binance archive data</h2>
   <p>Generated ${when(r.generated_at)}. Price-only backtest with modelled costs. This is not forward performance and does not count toward review.</p>
   <p class="note">${r.qualified.length ? "Passed validation: " + esc(r.qualified.join(", ")) : `None of the ${v.length} registered versions passed validation.`} Holdout: ${esc(r.holdout_status)}.</p>
   <h3>Every registered version, validation window ${esc(r.plan.windows.validation.join(" to "))}</h3>
@@ -100,6 +100,7 @@ async function review(m, o) {
 async function sources(m, o) {
   const news = await get("/api/news");
   m.innerHTML = `<h2>Source health</h2>${table([["Feed", (f) => esc(f.feed)], ["Type", (f) => esc(f.kind)], ["Status", (f) => (f.ok ? "OK" : '<span class="neg">Failing or late</span>')], ["Last success", (f) => ago(f.last_success, o.now)], ["Detail", (f) => esc(f.last_error || f.detail)]], o.feeds, "The worker has not polled any feed yet.")}
+  <h2>Market intelligence coverage</h2>${table([["Category", (c) => esc(c.category)], ["Working", (c) => esc(c.working.join(", ") || "none")], ["Not working", (c) => esc(c.down.join(", ") || "none")], ["Limits", (c) => esc(c.limit), "w"]], o.intel, "")}
   <h2>Open incidents</h2>${table([["Scope", (i) => esc(i.scope)], ["Title", (i) => esc(i.title)], ["Opened", (i) => when(i.opened_at)], ["Severity", (i) => esc(i.severity)]], o.incidents, "None recorded by the status pages that are currently reachable.")}
   <h2>News</h2>${table([["First seen", (n) => when(n.first_observed)], ["Story", (n) => `<a href="${safeUrl(n.url)}" rel="noreferrer noopener" target="_blank">${esc(n.title)}</a>`], ["Source", (n) => esc(n.source)], ["Severity", (n) => esc(n.severity)], ["Confirmation", (n) => esc(n.confirmation)], ["Assets", (n) => esc(JSON.parse(n.assets).join(", "))]], news, "No news stored.")}${exportsRow(["feeds", "news", "calendar"])}`;
 }

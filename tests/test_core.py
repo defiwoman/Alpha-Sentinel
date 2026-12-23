@@ -153,3 +153,28 @@ def test_single_writer(tmp_path):
         WriterLock(tmp_path)
     a.release()
     WriterLock(tmp_path).release()
+
+
+def test_threads_sharing_a_database_never_see_each_others_rows(tmp_path):
+    import threading
+    d, bad = DB(tmp_path / "t.db", "market"), []
+    d.many("INSERT INTO heartbeats VALUES('c',?)", [(i,) for i in range(500)])
+
+    def read(k):
+        for i in range(1500):
+            want = (i * 7 + k) % 500
+            try:
+                a, b = d.all("SELECT ts FROM heartbeats WHERE ts=?", (want,)), d.val("SELECT ts FROM heartbeats WHERE ts=?", (want,))
+                if [r["ts"] for r in a] != [want] or b != want:
+                    bad.append((want, a, b))
+            except Exception as e:
+                bad.append(repr(e))
+
+    def write():
+        for i in range(300):
+            d.x("INSERT INTO heartbeats VALUES('w',?)", (10**6 + i,))
+
+    ts = [threading.Thread(target=read, args=(k,)) for k in range(4)] + [threading.Thread(target=write)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    d.close()
+    assert bad == []

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
 import io
 import json
@@ -17,6 +18,8 @@ from .. import reports
 from ..config import Config
 from ..db import DB, NamespaceError
 from ..market import store
+from ..news import feeds as intel
+from ..research.lab import report_lines
 from ..research.stats import summarize
 from ..strategies.registry import UNEVALUATED
 from ..timeutil import DAY, now_ms
@@ -94,7 +97,7 @@ def create_app(cfg: Config, fixture: bool = False) -> FastAPI:
                     "uptime_7d": reports.uptime(d.mkt, now - 7 * DAY, now), "last_scan": d.prim.val("SELECT MAX(bar_close) FROM scans"), "last_candle": d.mkt.val("SELECT MAX(ingested_at) FROM candles"),
                     "accounts": acc, "feeds": feeds, "eligible": elig, "reference": str(cfg.reference), "scan_lines": reports.scan_lines(d.mkt, d.prim, "primary", now - DAY, now, elig),
                     "calendar": d.mkt.all("SELECT kind,title,event_time,reliability FROM calendar WHERE cancelled_at IS NULL AND event_time>? ORDER BY event_time LIMIT 12", (now,)),
-                    "incidents": d.mkt.all("SELECT * FROM incidents WHERE resolved_at IS NULL"), "config": cfg.version, "progress": reports.progress(d.prim, cfg, now)}
+                    "intel": intel.coverage(d.mkt, now), "methods": reports.METHOD, "incidents": d.mkt.all("SELECT * FROM incidents WHERE resolved_at IS NULL"), "config": cfg.version, "progress": reports.progress(d.prim, cfg, now)}
 
     @app.get("/api/equity")
     def equity(book: str = "primary"):
@@ -177,7 +180,11 @@ def create_app(cfg: Config, fixture: bool = False) -> FastAPI:
         if not p.exists():
             p = Path(__file__).resolve().parents[2] / "docs" / "research_results.json"
         res = json.loads(p.read_text()) if p.exists() else None
-        return {"results": res, "unevaluated": UNEVALUATED}
+        lines = ["The research service has not produced any records yet."]
+        if not fixture and cfg.db("research").exists():
+            with contextlib.closing(DB(cfg.db("research"), "research", read_only=True)) as lab:
+                lines = report_lines(lab, 0, now_ms())
+        return {"results": res, "unevaluated": UNEVALUATED, "lab": lines}
 
     @app.get("/api/export/{table}.csv")
     def export(table: str, book: str = "primary"):

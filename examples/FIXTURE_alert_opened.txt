@@ -1,4 +1,5 @@
 FIXTURE DATA. NOT REAL RESULTS.
+VALIDATED PAPER (A1)
 PAPER ONLY | OPENED | 664e1fd569cc9a28be57
 BTC BTC-FIX on fixture, intraday, base-intraday-v1
 Trigger: confirmed close 34770.82 at 2024-05-13 14:30 PKT
