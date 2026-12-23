@@ -1,0 +1,34 @@
+FIXTURE DATA. NOT REAL RESULTS.
+Alpha Sentinel | Daily ledger summary
+PAPER ONLY. Simulated research record. Not advice and not an instruction to trade.
+Window 2024-05-12 23:00 PKT to 2024-05-13 23:00 PKT
+
+Primary accounts
+USD 1000: equity 1001.03 (change +1.03), cash 850.67, drawdown 0.00%, open 1, closed 0
+USD 2500: equity 2502.59 (change +2.59), cash 2126.15, drawdown 0.00%, open 1, closed 0
+USD 5000: equity 5005.17 (change +5.17), cash 4251.95, drawdown 0.00%, open 1, closed 0
+
+Scanner
+Scans 36 of 36 expected since the worker first ran; worker uptime 100.0%.
+Assets tracked 1; fewest scanned in one pass 1; setups 1.
+Paper entries opened: 1.
+Data coverage: complete.
+Feeds failing or late: venue_fixture (last ok 2024-05-13 14:00 PKT)
+
+
+High-severity news
+None stored. 
+
+Experimental shadow books, USD 2500 account (price-only, not validated, never counted toward review):
+  base: window 0 closed; all 0 closed, win rate unavailable, open 1
+  elliott: window 0 closed; all 0 closed, win rate unavailable, open 0
+  fib: window 0 closed; all 0 closed, win rate unavailable, open 0
+  flow: window 0 closed; all 0 closed, win rate unavailable, open 0
+  ict: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-relstr: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-revert: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-trend: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-volbreak: window 0 closed; all 0 closed, win rate unavailable, open 0
+  smc: window 0 closed; all 0 closed, win rate unavailable, open 0
+  vsa: window 0 closed; all 0 closed, win rate unavailable, open 0
+  wyckoff: window 0 closed; all 0 closed, win rate unavailable, open 0

@@ -1,0 +1,13 @@
+FIXTURE DATA. NOT REAL RESULTS.
+PAPER ONLY | OPENED | 664e1fd569cc9a28be57
+BTC BTC-FIX on fixture, intraday, base-intraday-v1
+Trigger: confirmed close 34770.82 at 2024-05-13 14:30 PKT
+Maximum entry 34849.963; entry expires 2024-05-13 14:45 PKT
+Supporting: btc_above_ema200, daily_above_ema200, h4_ema20_above_ema50, higher_high, higher_low, weekly_above_ema20
+Conflicting or missing: none
+Closed sample for this version: 0
+News: none linked
+USD 1000: qty 0.00429, fill 34774.30, stop 34654.27, target 35257.87, net R/R 2.0000, planned loss USD 0.89, time limit 2024-05-14 02:31 PKT
+USD 2500: qty 0.01074, fill 34774.30, stop 34654.27, target 35257.87, net R/R 2.0000, planned loss USD 2.22, time limit 2024-05-14 02:31 PKT
+USD 5000: qty 0.02149, fill 34774.30, stop 34654.27, target 35257.87, net R/R 2.0000, planned loss USD 4.44, time limit 2024-05-14 02:31 PKT
+Recorded 2024-05-13 14:31 PKT. Simulated result. Not an instruction to trade.

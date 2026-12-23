@@ -1,0 +1,47 @@
+FIXTURE DATA. NOT REAL RESULTS.
+Alpha Sentinel | Overnight summary
+PAPER ONLY. Simulated research record. Not advice and not an instruction to trade.
+Window 2024-05-13 23:00 PKT to 2024-05-14 09:00 PKT
+
+Primary accounts
+USD 1000: equity 1000.34 (change -0.69), cash 1000.34, drawdown 0.07%, open 0, closed 1, net +0.34, fees 0.30
+USD 2500: equity 2500.85 (change -1.74), cash 2500.85, drawdown 0.07%, open 0, closed 1, net +0.85, fees 0.75
+USD 5000: equity 5001.70 (change -3.47), cash 5001.70, drawdown 0.07%, open 0, closed 1, net +1.70, fees 1.50
+
+Scanner
+Scans 40 of 40 expected since the worker first ran; worker uptime 100.0%.
+Assets tracked 1; fewest scanned in one pass 1; setups 2.
+Gate failures (reference account): BELOW_MIN_SIZE 1, DUPLICATE_ASSET 1, PRICE_ABOVE_MAX_ENTRY 1, SCORE_BELOW_90 1
+Main reason for staying in cash: every setup failed at least one hard gate; most common: BELOW_MIN_SIZE.
+Data coverage: complete.
+Feeds failing or late: quotes_fixture (last ok 2024-05-14 02:31 PKT); venue_fixture (last ok 2024-05-13 14:00 PKT)
+
+Market context
+BTC: 35553.9 on fixture at 2024-05-14 09:00 PKT, +2.8% over 24h; daily_above_ema200=yes, h4_ema20_above_ema50=yes, btc_above_ema200=yes
+ETH: no candle data
+SOL: no candle data
+HYPE: no candle data
+
+Events in the next 48 hours
+None listed in the stored calendar.
+
+Recent experimental setups
+2024-05-14 05:15 PKT BTC base-intraday-v1 on fixture: NO_TRADE PRICE_ABOVE_MAX_ENTRY
+2024-05-13 23:15 PKT BTC base-intraday-v1 on fixture: NO_TRADE DUPLICATE_ASSET, BELOW_MIN_SIZE:asset_exposure
+
+High-severity news
+None stored. 
+
+Experimental shadow books, USD 2500 account (price-only, not validated, never counted toward review):
+  base: window 1 closed +0.38R; all 1 closed +0.38R, win rate 100%, open 0
+  elliott: window 0 closed; all 0 closed, win rate unavailable, open 0
+  fib: window 0 closed; all 0 closed, win rate unavailable, open 0
+  flow: window 0 closed; all 0 closed, win rate unavailable, open 0
+  ict: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-relstr: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-revert: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-trend: window 0 closed; all 0 closed, win rate unavailable, open 0
+  q-volbreak: window 0 closed; all 0 closed, win rate unavailable, open 0
+  smc: window 0 closed; all 0 closed, win rate unavailable, open 0
+  vsa: window 0 closed; all 0 closed, win rate unavailable, open 0
+  wyckoff: window 0 closed; all 0 closed, win rate unavailable, open 0

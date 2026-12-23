@@ -1,0 +1,18 @@
+[Unit]
+Description=Alpha Sentinel paper worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=sentinel
+WorkingDirectory=/opt/alpha-sentinel
+ExecStart=/opt/alpha-sentinel/.venv/bin/alpha-sentinel worker
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/alpha-sentinel/data
+
+[Install]
+WantedBy=multi-user.target

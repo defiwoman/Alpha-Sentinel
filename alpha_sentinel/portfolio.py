@@ -350,7 +350,7 @@ class Portfolio:
                 caps["depth"] = broker.depth_within(q.asks, lambda p: p <= limit) * R.max_depth_participation
                 qty = floor_step(min(caps.values()), ins.lot)
                 binding = min(caps, key=caps.get)
-                if qty < ins.min_qty or qty * q.bid < ins.min_notional or qty <= 0:
+                if not px and (qty < ins.min_qty or qty * q.bid < ins.min_notional or qty <= 0):
                     code = {"venue_cash": cashg, "depth": liq}.get(binding, riskg)
                     code.append(f"BELOW_MIN_SIZE:{binding}")
                 order = {"caps": {k: s(x) for k, x in caps.items()}, "binding": binding}

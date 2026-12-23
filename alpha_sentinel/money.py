@@ -13,7 +13,7 @@ def D(x) -> Decimal:
     if isinstance(x, Decimal):
         return x
     if isinstance(x, float):
-        x = repr(x)
+        x = repr(float(x))  # numpy floats repr differently
     d = Decimal(str(x))
     if not d.is_finite():
         raise ValueError(f"non-finite amount: {x}")

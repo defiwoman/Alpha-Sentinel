@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -35,6 +36,7 @@ class DB:
         self.con.execute("PRAGMA busy_timeout=15000")
         self.con.execute("PRAGMA foreign_keys=ON")
         self._depth = 0
+        self._lock = threading.RLock()  # candle syncs run in a few threads
         if not read_only:
             self.con.execute("PRAGMA journal_mode=WAL")
             self.con.execute("PRAGMA synchronous=FULL")
@@ -55,19 +57,20 @@ class DB:
     @contextmanager
     def tx(self):
         """Nested use joins the outer transaction; any exception rolls the whole unit back."""
-        if self._depth == 0:
-            self.con.execute("BEGIN IMMEDIATE")
-        self._depth += 1
-        try:
-            yield self
-        except BaseException:
+        with self._lock:
+            if self._depth == 0:
+                self.con.execute("BEGIN IMMEDIATE")
+            self._depth += 1
+            try:
+                yield self
+            except BaseException:
+                self._depth -= 1
+                if self._depth == 0:
+                    self.con.execute("ROLLBACK")
+                raise
             self._depth -= 1
             if self._depth == 0:
-                self.con.execute("ROLLBACK")
-            raise
-        self._depth -= 1
-        if self._depth == 0:
-            self.con.execute("COMMIT")
+                self.con.execute("COMMIT")
 
     def x(self, sql: str, args=()) -> sqlite3.Cursor:
         return self.con.execute(sql, args)

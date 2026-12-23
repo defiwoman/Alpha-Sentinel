@@ -1,0 +1,30 @@
+# Paper worker plus a dashboard published on this machine only.
+services:
+  worker:
+    build: .
+    command: ["worker"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file: [{path: .env, required: false}]
+    volumes: ["sentinel-data:/data"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  dashboard:
+    build: .
+    # The container port is published on 127.0.0.1 only; a password is still required because the process binds 0.0.0.0 inside.
+    command: ["dashboard", "--host", "0.0.0.0", "--port", "8787"]
+    restart: unless-stopped
+    init: true
+    environment:
+      ALPHA_DASHBOARD_PASSWORD: ${ALPHA_DASHBOARD_PASSWORD:?set ALPHA_DASHBOARD_PASSWORD in .env}
+      ALPHA_ALLOWED_HOSTS: ${ALPHA_ALLOWED_HOSTS:-}
+    ports: ["127.0.0.1:8787:8787"]
+    volumes: ["sentinel-data:/data"]
+    depends_on: [worker]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  sentinel-data:
