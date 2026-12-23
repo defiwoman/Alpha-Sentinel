@@ -15,7 +15,10 @@
 | Live preflight | Binance, Kraken, Hyperliquid, both dollar rates and all 7 required news feeds pass |
 | Exchanges unreachable | No account opened, no money allocated, each failure named |
 | Exchanges reachable | 3 primary accounts (USD 1,000, 2,500, 5,000) opened after preflight; 12 experimental books opened and scanned |
-| Four containers | All healthy on live data. Worker used about 120 MB in the first minutes |
+| Four containers | All healthy on live data. After 20 minutes: worker about 130 MB, research about 255 MB |
+| Full scan on live data | 14 of 14 assets, 33 seconds after the candle closed, no errors. The wider coin list took about 10 minutes to build, because the free service is polled slowly |
+| Research service in its container | Downloaded its history in 14 minutes, tested 3 hypotheses in 5, same verdicts as the first run |
+| Checklist after 20 minutes | 13 PASS, 0 FAIL, 3 NOT YET (a full day of uptime, scheduled reports, Telegram) |
 | Crash | All four killed; all back within seconds, records reconciled |
 | Backup and restore | Live records restored into an empty "new server"; accounts and ledgers match |
 | Dashboard | 401 without password; desktop and phone sizes work |
