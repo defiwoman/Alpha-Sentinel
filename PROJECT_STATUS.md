@@ -24,7 +24,7 @@ Last updated 2026-12-23. The specification is [docs/SPEC.md](docs/SPEC.md).
 | Offline demo with one time exit and one target exit | Fixtures | Works |
 | Four venues, calendars, news and status feeds | Live | All read successfully |
 | Universe build | Live | 14 candidates, 38 excluded, 86 ineligible, mostly low turnover |
-| Full scan at a 15m close | Live | 14 of 14 assets in about 26 s; 2 experimental setups, both rejected by hard gates |
+| Scans at two consecutive 15m closes | Live | 14 of 14 assets each time, finished 34 s (first, with backfill) and 14 s after the close. 2 experimental setups, both rejected by hard gates |
 | Clean stop and restart | Live | Accounts reload and reconcile |
 | Dashboard, desktop and phone | Live | No console errors or overflow |
 | `setup.sh` in a clean folder | Linux | Works |
